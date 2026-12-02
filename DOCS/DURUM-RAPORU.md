@@ -160,4 +160,6 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
     3. **`nvmtlSurfaceOutInline` seed yarışı kaldırıldı:** `_optShadow` üzerinde write-lock/seed artırımı kaldırılarak üst üste binen CB'lerdeki 20.7 MB gereksiz upload yarışı tamamen önlendi.
     4. **Tarama satırı (`PIPE_DSL`) hassas 120 Hz VBlank Latch (`nvXeZcLatched`):** Vblank'a 250 satır (~1 ms) kala `IOSleep(1)` yerine `IODelay(25)` kullanarak `1.5 ms`'lik vblank taşması (`latch_us = 8.7 ms`) `< 25 µs` hassasiyete indirildi.
   * [`scripts/xegfx-performans-kur.sh`](../scripts/xegfx-performans-kur.sh): `NVMTLDriver` `-O1` yerine **`-O2`** ile derlenir.
-* **Durum:** Hızlı kurulum (~15 sn) + yeniden başlatma + yeni FPS ve `ws_main_thread` ölçümleri bekleniyor.
+  * [`scripts/xegfx-profil.sh`](../scripts/xegfx-profil.sh): Kullanıcı geri bildirimi (*"fare neredeyse atlaya atlaya gidiyor"*) üzerine sürükleme/fare hareketi sırasında canlı `CUR_CTL_A (0x70080) @ CUR_POS_A (0x70088)` donanım imleci kaydı eklendi.
+    * **Neden şu an fare atlıyor?** (1) Laptopta henüz `0014` kurulu değil — hâlâ `ws_main_thread`'i 40+ ms kilitleyen (21 FPS / %99 CPU) `0013` v1 çalışıyor; `ws_main_thread` kilitlenince fare olayları da saniyede sadece ~21 kez işleniyor. (2) Ek olarak `0014` kurulumu sonrası `-vi2c-force-polling` touchpad polling akıcılığı (harici fare vs touchpad) ve canlı `CUR_CTL_A` durumu doğrulanacak.
+* **Durum:** Kullanıcı laptopun başına döndüğünde Yama `0014` kurulumu + yeniden başlatma + `xegfx-profil.sh` ölçümü (ve gerekirse video incelemesi) yapılacak.

@@ -37,8 +37,16 @@ echo ">>> ŞİMDİ 6 SANİYE BOYUNCA BİR PENCEREYİ DURMADAN SÜRÜKLEYİN! <<<
   fi
 
   cpu=""
+  cur_samples=""
+  rdmmio() {
+    sysctl -w debug.nvaccel_mmio_addr="$1" >/dev/null 2>&1 || return 1
+    sysctl -n debug.nvaccel_mmio_val 2>/dev/null || echo "?"
+  }
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ -n "$WS_PID" ] && cpu="$cpu $(ps -o %cpu= -p "$WS_PID" 2>/dev/null | tr -d ' ')"
+    if sysctl debug.nvaccel_mmio_addr >/dev/null 2>&1; then
+      cur_samples="$cur_samples $(rdmmio $((0x70080)))@$(rdmmio $((0x70088)))"
+    fi
     sleep 0.5
   done
   [ -n "${SPID:-}" ] && wait "$SPID" 2>/dev/null || true
@@ -50,11 +58,12 @@ echo ">>> ŞİMDİ 6 SANİYE BOYUNCA BİR PENCEREYİ DURMADAN SÜRÜKLEYİN! <<<
   fps=$(perl -e 'printf "%.1f", $ARGV[0]/$ARGV[1]' $((f1-f0)) "$dt")
 
   echo ""
-  echo "=== 1. SÜRÜKLEME ÖLÇÜMÜ ==="
+  echo "=== 1. SÜRÜKLEME & DONANIM İMLECİ ÖLÇÜMÜ ==="
   echo "  FPS   : ${fps} kare/sn (flips=$((f1-f0)), marks=$((m1-m0)) / ${dt}s)"
   echo "  stats : $(n debug.nvaccel_iop_xe_stats)"
   echo "  WS CPU:${cpu}"
   echo "  GT MHz: act=$(n debug.xegfx_gt_act) min=$(n debug.xegfx_gt_min)"
+  echo "  HW Cur (CUR_CTL@CUR_POS):${cur_samples}"
 
   echo ""
   echo "=== 2. WINDOWSERVER SICAK FONKSİYONLAR (SÜRÜKLEME ANINDA 3 SN SAMPLE) ==="
