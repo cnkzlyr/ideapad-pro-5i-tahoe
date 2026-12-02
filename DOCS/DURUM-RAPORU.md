@@ -123,4 +123,19 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
     * **Çoklu sarmalayıcı paylaşımı + acil kapatma anahtarı:** Aynı `IOSurfaceID`'nin `BGRA8Unorm` ve `BGRA8Unorm_sRGB` görünümleri tek `_optShadow` kökünü paylaşır; `NVMTL_NO_OPT_SHADOW=1` veya `/Library/GPUBundles/.xemtl-no-opt-shadow` ile anında kapatılabilir.
     * **Numaralı CB mark istemcisi (`selector 13`):** `NVMTLEventSync.m` her CB'nin kendi `seq` numarasını alır ve CB biter bitmez hemen serbest bırakır.
   * [`scripts/xegfx-performans-kur.sh`](../scripts/xegfx-performans-kur.sh): Zaten SLPC + `mtl_guc_70.bin` içeren `XeGfx.kext` kuruluysa ~2 dk'lık yeniden derlemeyi atlar (hızlı kurulum ~15 sn); yeni `seq_marks` + `Tile4+CCS opt-shadow` sembollerini doğrular ve `test` çıktısında `seq13` / `timeouts` raporlar.
-* **Durum:** Kurulum + `120hz-ac` (`-xe120hz`) + yeniden başlatma + yeni FPS / `mark_us` / `timeouts` ölçümleri bekleniyor.
+* **Canlı Donanım Sonuçları (`tam-teshis-20261202-192017.txt`):**
+  * **Doğal `-xe120hz` Açılış:** ✅ **BAŞARILI!** `XeGfxIntelFB` açılışta `VTOTAL 3840 -> 1920` uyguladı; `NVRMTiming (PipeA) 2880x1800 @ 120.022 Hz`, `VBL period = 8331 µs`, macOS `SPDisplaysDataType` doğrudan **`2880 x 1800 @ 120.00Hz`** raporluyor!
+  * **XGDR Selector 13 Numaralı Mark'lar:** ✅ **%100 AKTİF!** `marks = 7470`, `seq_marks = 7470` — zaman aşımı sayısı **`14 → 1`** düştü!
+  * **SLPC 2350 MHz Canlı Saat:** ✅ `debug.xegfx_gt_act = 2350 MHz`, `debug.xegfx_gt_min = 2350 MHz`.
+  * **Kalan Gizem (Derin Profil Gerekiyor):**
+    * `mark_us` hâlâ **`5,550–5,668 µs`** (Deneme #3'teki `5,661 µs` ile birebir aynı!) ve `latch_us = 6,611–8,715 µs` (> `8,331 µs` 120 Hz vblank süresi!), `dt_us = 41–100 ms`, sürükleme **`33.5` / `24.5 FPS`** ölçüldü.
+    * İki hipotez doğrulanacak: (1) WindowServer'ın scanout yüzeyi `BGR10A2` / `RGBA16F` / `usage=0` (`MTLTextureUsageUnknown`) olduğu için `_optShadow` devreye hiç girmemiş olabilir; (2) `IOSleep(1)` tabanlı `latch` beklemesi + WindowServer içindeki CPU/GPU pass süresi tam olarak nerede harcanıyor?
+
+### Deneme #5 — 2026-12-02 (Derin Pass-Time + NVMTL Syslog + A/B Latch + WindowServer CPU Profili)
+* **Yapılan:**
+  * [`scripts/xegfx-profil.sh`](../scripts/xegfx-profil.sh) eklendi (reboot gerekmez, 12 sn):
+    1. `WindowServer` `NVMTL:` syslog satırlarını okur (`opt-shadow`, `own pages`, `HIGH_KHR`, `surface-in`, piksel formatları).
+    2. `/tmp/nvmtl-passtime-request` ile `NVMTLDriver` içindeki donanım GPU zaman damgası (`VkQueryPool`) profilini açar ve her render pass'ın `(W×H, VkFormat)` başına gerçek `gpu_us` süresini döker.
+    3. Canlı sürükleme sırasında `latch=1` ve `latch=0` A/B karşılaştırması yapar (sonra `latch=1`'i geri yükler).
+    4. 1 saniyelik `sample WindowServer` ile WindowServer'ın en sıcak CPU fonksiyonlarını listeler.
+* **Durum:** Profil çıktısı bekleniyor — bu 12 saniyelik çıktı tek seferde 90–120 FPS kilidini açacak kesin hedefi verecek.
