@@ -1,0 +1,165 @@
+From 0f154a6433e5316e5c055d14d8136c72b24a67f1 Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Wed, 2 Dec 2026 16:32:55 +0000
+Subject: [PATCH] local: fix setFragmentTexture nvmtl_surface_in_for_cb stall
+ (fullscreen-only opt-shadow, inline GPU upload, no seed bump race) +
+ scanline-aware 120Hz vblank latch
+
+---
+ kexts/XeGfxAccel/accel/nvrm-accel.cpp | 12 +++++++---
+ plugin/NVMTLDevice.m                  |  5 +++-
+ plugin/NVMTLObjects.m                 | 28 ++++++++++++++++-------
+ plugin/nvmtl_vk.c                     | 33 +++++++++++++++++++++++++++
+ plugin/nvmtl_vk.h                     |  1 +
+ 5 files changed, 67 insertions(+), 12 deletions(-)
+
+diff --git a/kexts/XeGfxAccel/accel/nvrm-accel.cpp b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+index eaacc2d..6f6b875 100644
+--- a/kexts/XeGfxAccel/accel/nvrm-accel.cpp
++++ b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+@@ -1742,17 +1742,23 @@ static IOReturn nvXeZcCall(const char *fn, void *p1, void *p2, void *p3, void *p
+     sym->release();
+     return r;
+ }
+-// Hybrid wait for PLANE_SURFLIVE == want (bits 31:12): short busy-poll for 500 us then 1 ms sleep up to 25 ms,
+-// avoiding 100% CPU burn during vblank wait while catching imminent latches quickly.
++// Hybrid scanline-aware wait for PLANE_SURFLIVE == want (bits 31:12):
++// Sleeps 1 ms only when >250 scanlines away from vblank, then polls every 25 us near vblank
++// so 120 Hz flips wake within ~25 us of vblank instead of overshooting by 1-2 ms due to IOSleep(1).
+ static bool nvXeZcLatched(volatile uint32_t *r, uint32_t surflive, uint32_t want)
+ {
+     const uint32_t target = want & ~0xfffu;
++    const uint32_t dsl = surflive - 0x1acu;   // PIPE_DSL (0x70000 + pipe*0x1000)
++    const uint32_t pipeOff = surflive - 0x701acu;
++    const uint32_t vact = (r[(0x6000cu + pipeOff) / 4] & 0x1fffu) + 1u;
++    const uint32_t nearLine = (vact > 250u && vact <= 4096u) ? (vact - 250u) : 1550u;
+     const uint64_t t0 = mach_absolute_time();
+     for (;;) {
+         if ((r[surflive / 4] & ~0xfffu) == target) return true;
+         const uint64_t us = nvXeUs(t0);
+         if (us >= 25000) return false;
+-        if (us < 500) IODelay(50);
++        const uint32_t line = r[dsl / 4] & 0x1fffu;
++        if (us < 500 || line >= nearLine) IODelay(25);
+         else IOSleep(1);
+     }
+ }
+diff --git a/plugin/NVMTLDevice.m b/plugin/NVMTLDevice.m
+index b8ba947..56c0120 100644
+--- a/plugin/NVMTLDevice.m
++++ b/plugin/NVMTLDevice.m
+@@ -1070,7 +1070,10 @@ static int nvmtl_opt_shadow_want(IOSurfaceRef surf, NSUInteger plane, size_t w,
+     if (!(usage & MTLTextureUsageRenderTarget)) return 0;
+     if (vkf != VK_FORMAT_B8G8R8A8_UNORM && vkf != VK_FORMAT_B8G8R8A8_SRGB
+         && vkf != VK_FORMAT_R8G8B8A8_UNORM && vkf != VK_FORMAT_R8G8B8A8_SRGB) return 0;
+-    if (w < 256 || h < 256 || w != IOSurfaceGetWidth(surf) || h != IOSurfaceGetHeight(surf)) return 0;
++    // Only full-screen compositor/scanout surfaces (>= 2560x1600, e.g. 2880x1800).
++    // App windows (Finder/Terminal/Safari) are opened by WindowServer with RenderTarget usage even when only sampled;
++    // keeping them as zero-copy _hostImg avoids synchronous nvmtlSurfaceIn uploads inside setFragmentTexture:atIndex:.
++    if (w < 2560 || h < 1600 || w != IOSurfaceGetWidth(surf) || h != IOSurfaceGetHeight(surf)) return 0;
+     static int killChecked = -1;
+     if (killChecked < 0)
+         killChecked = (access("/Library/GPUBundles/.xemtl-no-opt-shadow", F_OK) == 0
+diff --git a/plugin/NVMTLObjects.m b/plugin/NVMTLObjects.m
+index 39221a1..479b64c 100644
+--- a/plugin/NVMTLObjects.m
++++ b/plugin/NVMTLObjects.m
+@@ -1081,6 +1081,20 @@ static BOOL nvmtl_surface_pending_write(NVMTLCommandBuffer *cb, NVMTLTexture *t)
+ static void nvmtl_surface_in_for_cb(NVMTLCommandBuffer *cb, NVMTLTexture *t) {
+     if (!t) return;
+     NVMTLTexture *r = t->_parent ? t->_parent : t;
++    if (r->_hostImg) return;
++    if (r->_optShadow && r->_surf) {
++        const uint32_t sid = (uint32_t)IOSurfaceGetID(r->_surf);
++        const uint32_t curSeed = IOSurfaceGetSeed(r->_surf);
++        const uint32_t curGen = nvmtl_opt_gen_get(sid);
++        if (r->_surfSynced && curSeed == r->_surfSeed && curGen == r->_optGen) return;
++        if (cb && [cb->_surfOverwrites containsObject:r]) return;
++        if (nvmtl_surface_pending_write(cb, r)) return;
++        if (cb && cb->_c.cb && !cb->_c.in_rp && r->_hostBuf.buf) {
++            nvmtl_vk_cmd_opt_upload(&cb->_c, &r->_i, &r->_hostBuf, r->_optRow);
++            r->_surfSeed = curSeed; r->_surfSynced = YES; r->_optGen = curGen;
++            return;
++        }
++    }
+     if (cb && r->_surf && [cb->_surfOverwrites containsObject:r]) return;
+     // A prior committed buffer defines this GPU backing's contents.
+     // Importing the old CPU surface here would run ahead of this buffer and
+@@ -1344,14 +1358,12 @@ uint32_t nvmtl_opt_gen_get(uint32_t sid)  { return atomic_load(&g_opt_surf_gen[s
+     if (!r->_surf) return YES;
+     if (r->_optShadow) {
+         // local: inline vkCmdCopyImageToBuffer in the CB already resolved r->_i -> r->_hostBuf.
+-        // Only update the IOSurface seed atomically with r->_surfSeed so subsequent frames skip nvmtlSurfaceIn.
+-        @synchronized (nvmtl_surface_sync(r)) {
+-            uint32_t seed = 0;
+-            if (!nvmtl_noseed() && IOSurfaceLock(r->_surf, 0, NULL) == kIOReturnSuccess) IOSurfaceUnlock(r->_surf, 0, &seed);
+-            r->_surfSeed = seed ? seed : IOSurfaceGetSeed(r->_surf);
+-            r->_surfSynced = YES;
+-            r->_optGen = nvmtl_opt_gen_get((uint32_t)IOSurfaceGetID(r->_surf));
+-        }
++        // Do NOT write-lock/bump IOSurfaceGetSeed here: bumping the seed while the next CB is encoding
++        // invalidates nvmtl_surface_pending_write() (write->seed != IOSurfaceGetSeed) and triggers a
++        // redundant 20.7 MB synchronous upload inside setFragmentTexture:atIndex:.
++        r->_surfSeed = IOSurfaceGetSeed(r->_surf);
++        r->_surfSynced = YES;
++        r->_optGen = nvmtl_opt_gen_get((uint32_t)IOSurfaceGetID(r->_surf));
+         return YES;
+     }
+     return [self nvmtlSurfaceOutDirtied:NO];
+diff --git a/plugin/nvmtl_vk.c b/plugin/nvmtl_vk.c
+index e23c8a8..1f1afd5 100644
+--- a/plugin/nvmtl_vk.c
++++ b/plugin/nvmtl_vk.c
+@@ -6844,6 +6844,39 @@ void nvmtl_vk_cmd_opt_resolve(nvk_cmdbuf *c, nvk_image *img, nvk_buffer *hb, siz
+     pvkCmdPipelineBarrier(c->cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                           0, 0, NULL, 1, &toHost, 0, NULL);
+ }
++/* local: inline GPU upload from linear host IOSurface buffer into an opt-shadow Tile4+CCS image inside the current CB
++   (caller must ensure !c->in_rp). Zero extra vkQueueSubmit and zero vkWaitForFences on ws_main_thread. */
++void nvmtl_vk_cmd_opt_upload(nvk_cmdbuf *c, nvk_image *img, nvk_buffer *hb, size_t row_bytes)
++{
++    if (!c || !c->cb || c->in_rp || !img || !img->img || !hb || !hb->buf || !img->w || !img->h) return;
++    const size_t bpp = img->bpp ? img->bpp : 4;
++    if (row_bytes % bpp || row_bytes < (size_t)img->w * bpp
++        || row_bytes * (img->h - 1) + (size_t)img->w * bpp > hb->size) return;
++    VkImageSubresourceRange range = { nvmtl_barrier_aspect(img), 0, 1, 0, 1 };
++    VkImageMemoryBarrier toDst = {
++        VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL,
++        VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
++        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++        VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, (VkImage)img->img, range
++    };
++    pvkCmdPipelineBarrier(c->cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                          0, 0, NULL, 0, NULL, 1, &toDst);
++    VkBufferImageCopy bic = {
++        0, (uint32_t)(row_bytes / bpp), 0,
++        { nvmtl_copy_aspect(img), 0, 0, 1 }, { 0, 0, 0 }, { img->w, img->h, 1 }
++    };
++    pvkCmdCopyBufferToImage(c->cb, (VkBuffer)hb->buf, (VkImage)img->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
++    VkImageMemoryBarrier toRead = {
++        VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL,
++        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
++        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++        VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, (VkImage)img->img, range
++    };
++    pvkCmdPipelineBarrier(c->cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
++                          0, 0, NULL, 0, NULL, 1, &toRead);
++    img->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++}
+ 
+ static void nvmtl_private_depth_layout(nvk_cmdbuf *c, nvk_image *img, VkImageLayout to)
+ {
+diff --git a/plugin/nvmtl_vk.h b/plugin/nvmtl_vk.h
+index ae537e0..4ea33f5 100644
+--- a/plugin/nvmtl_vk.h
++++ b/plugin/nvmtl_vk.h
+@@ -377,4 +377,5 @@ uint32_t nvmtl_vk_surface_gpu_mark(uint32_t surfaceID, int pending);
+ int nvmtl_vk_surface_gpu_mark3(uint32_t surfaceID, int op, uint32_t seq, uint32_t *seq_out);
+ int nvmtl_vk_image_create_opt_shadow(uint32_t w, uint32_t h, uint32_t vkfmt, uint32_t bpp, int a8, int storage, nvk_image *out);
+ void nvmtl_vk_cmd_opt_resolve(nvk_cmdbuf *c, nvk_image *img, nvk_buffer *hb, size_t row_bytes);
++void nvmtl_vk_cmd_opt_upload(nvk_cmdbuf *c, nvk_image *img, nvk_buffer *hb, size_t row_bytes);
+ int nvmtl_vk_accel_surface_wait(void);
+-- 
+2.56.1
+

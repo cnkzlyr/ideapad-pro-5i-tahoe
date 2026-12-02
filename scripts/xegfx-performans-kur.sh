@@ -209,7 +209,8 @@ bash build/build_xegfxagdc.sh
 echo '→ XeGfxIntelFB.kext (0.10.1 + 128x128 HW cursor + Pipe A NVRMTiming + adaptive VBL + -xe120hz) derleniyor...'
 sed -i '' 's/-Werror //g' build/build_xegfxintelfb.sh 2>/dev/null || true
 bash build/build_xegfxintelfb.sh
-echo '→ NVMTLDriver (Metal plugin + XGDR marks + HIGH queue priority) derleniyor...'
+echo '→ NVMTLDriver (Metal plugin + XGDR selector 13 + Tile4+CCS fullscreen opt-shadow + -O2) derleniyor...'
+sed -i '' 's/ -O1 / -O2 /g' build/build_plugin.sh 2>/dev/null || true
 bash build/build_plugin.sh
 "
 

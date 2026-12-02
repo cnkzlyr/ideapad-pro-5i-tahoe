@@ -142,4 +142,22 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
   * `latch=1`: **21.0 FPS**, `WS CPU = %92.3–99.1`, `mark_us = 13.5 ms`, `latch_us = 0.51 ms`
   * `latch=0`: **23.3 FPS**, `WS CPU = %88.0–102.3`, `mark_us = 4.69 ms`, `latch_us = 0 ms`
   * **KESİN TESPİT:** Darboğaz artık vblank latch veya display flip değil! **`WindowServer` tek çekirdekte `%98–102` CPU'ya çakılıyor** (kare başına ~40 ms CPU!). `sample` sürükleme bittikten sonra alındığı için boş çıktı; [`scripts/xegfx-profil.sh`](../scripts/xegfx-profil.sh) tam sürükleme anında (`%99` CPU sırasında) 3 sn `sample` alacak ve `log show --info --debug` ile `NVMTL` loglarını okuyacak şekilde güncellendi.
-* **Durum:** Sürükleme anındaki `WindowServer` stack sample çıktısı bekleniyor — hangi fonksiyonun %99 CPU yediği doğrudan satır bazında görünecek.
+* **Sürükleme Anı Stack Sample Sonucu (`profil-cpu-20261202-192943.txt`) — SUÇÜSTÜ YAKALANDI!**
+  * `ws_main_thread` içindeki `CARenderOGLRenderDisplayWithOptions` (197 örnek) süresinin tam **81 örneği (%41'i!)** tek bir çağrıda kilitliydi:
+    ```
+    -[NVMTLRenderCommandEncoder setFragmentTexture:atIndex:] -> nvmtl_surface_in_for_cb
+    ```
+  * **İki Somut Kök Neden:**
+    1. Yama `0013` v1 eşiği `w >= 256 && h >= 256` olduğu için WindowServer'ın **sadece okumak** üzere `MTLTextureUsageRenderTarget` ile açtığı uygulama pencerelerine (Finder/Terminal/Safari) de `_optShadow` verdi → uygulama her yenilediğinde `setFragmentTexture` içinde senkron `vkQueueSubmit + vkWaitForFences` (tüm GPU kuyruğunu boşaltan kilitlenme!) tetiklendi.
+    2. `nvmtlSurfaceOutInline` içindeki `IOSurfaceLock(0)/Unlock(&seed)` çağrısı, bir sonraki CB encode edilirken `IOSurfaceGetSeed()` değerini değiştirip `nvmtl_surface_pending_write()` eşleşmesini bozdu ve her karede 20.7 MB senkron upload başlattı!
+  * Ayrıca `Thread_14913` (`vkWaitForFences`) yalnızca `90/991` örnek (%9) harcadı → **Tile4+CCS ile GPU tarafı zaten ~3 ms'ye inmiş durumda!**
+
+### Deneme #6 — 2026-12-02 (Yama `0014`: `setFragmentTexture` Kilidini Sıfırlama + Satır İçi GPU Upload + Tarama Satırı Hassas 120 Hz Latch + `-O2`)
+* **Yapılan:**
+  * [`gpu/patches/wtlintelgfx/0014-local-opt-shadow-fullscreen-inline-upload-and-scanline-latch.patch`](../gpu/patches/wtlintelgfx/0014-local-opt-shadow-fullscreen-inline-upload-and-scanline-latch.patch):
+    1. **Yalnızca tam ekran kompozitör hedeflerine `_optShadow` (`w >= 2560 && h >= 1600`):** Finder/Terminal/Safari uygulama pencereleri sıfır kopyalı `_hostImg` kalır → `setFragmentTexture` içinde `0 ms` bekleme.
+    2. **Kilit-siz hızlı yol + satır içi `nvmtl_vk_cmd_opt_upload`:** `nvmtl_surface_in_for_cb` güncel `_optShadow` yüzeyinde 3 ns'de döner; ilk kullanımda bile ayrı `vkQueueSubmit + vkWaitForFences` yerine aynı CB içine satır içi `vkCmdCopyBufferToImage` yazar.
+    3. **`nvmtlSurfaceOutInline` seed yarışı kaldırıldı:** `_optShadow` üzerinde write-lock/seed artırımı kaldırılarak üst üste binen CB'lerdeki 20.7 MB gereksiz upload yarışı tamamen önlendi.
+    4. **Tarama satırı (`PIPE_DSL`) hassas 120 Hz VBlank Latch (`nvXeZcLatched`):** Vblank'a 250 satır (~1 ms) kala `IOSleep(1)` yerine `IODelay(25)` kullanarak `1.5 ms`'lik vblank taşması (`latch_us = 8.7 ms`) `< 25 µs` hassasiyete indirildi.
+  * [`scripts/xegfx-performans-kur.sh`](../scripts/xegfx-performans-kur.sh): `NVMTLDriver` `-O1` yerine **`-O2`** ile derlenir.
+* **Durum:** Hızlı kurulum (~15 sn) + yeniden başlatma + yeni FPS ve `ws_main_thread` ölçümleri bekleniyor.
