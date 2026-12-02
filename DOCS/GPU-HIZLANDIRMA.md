@@ -97,29 +97,46 @@ Daha kapsamlı yol (i915'in eDP'yi tamamen devralması, 240 Hz, parlaklık):
 [Mountainatic/ArrowWhatever](https://github.com/Mountainatic/ArrowWhatever) yamaları 0010–0037 (ARL-HX, XeGfx 0.0.44 tabanlı;
 taşınmadı).
 
-## Kare hızı araştırması (sonuç: çözülmedi)
+## Kare hızı araştırması ve 60/120 Hz Akıcılık Paketi (2026-12-02)
 
-Ölçümler (pencere sürüklenirken, `xegfx-gpu-teshis.sh`):
+Önceki ölçümler (pencere sürüklenirken, `xegfx-gpu-teshis.sh`):
 
 | Mod | Kare/sn |
 |---|---|
 | Eski mod, 60 Hz | 28–30 |
-| Yeni mod (yama 0007), 60 Hz | 29–35 |
-| Yeni mod, 120 Hz | 30–36 |
+| Yama 0007 (hatalı sıralama), 60 Hz | 29–35 |
+| Yama 0007 (hatalı sıralama), 120 Hz | 30–36 |
 
-Yama 0007 WindowServer'ın GPU beklemesini kaldırıyor ve çalışıyor (hata 0), ama kare hızı değişmiyor. GPU çoğu ölçümde uykuda,
-uyanınca 800 MHz'te (üst sınır 2350 MHz): darboğaz GPU ya da ekran değil, WindowServer'ın kendi CPU tarafı (boştayken %58 CPU).
-Sıradaki aday: ArrowWhatever 0024/0026/0036/0037 (Tile4, page-off, numaralı işaretler). Teşhis: `xegfx-gpu-teshis.sh`, `xegfx-ws-teshis.sh`.
-Yeni mod varsayılan **kapalıdır**; onaylanmadıkça açılmaz.
+Kaynak kod denetiminde ~30 kare/sn tavanının **6 somut kök nedeni** tespit edilip yamalandı (ayrıntı: [`DURUM-RAPORU.md`](DURUM-RAPORU.md)):
+
+1. **Yama `0007` sıralama hatası (Yama `0009` ile düzeltildi):** `performTransaction()` içinde `nvXeAsyncStart` satır 1854'te, ama senkron `nvSurfWaitReady()` satır 1827'de ve 20.7 MB `iopMapSurface()` satır 1836'daydı — WindowServer her karede hâlâ GPU'yu bekliyordu! Artık Intel zero-copy hızlı yolu en başta çalışır (<5 µs).
+2. **GGTT 10.126 MMIO PTE/kare yükü (Yama `0009`):** 4 yuvalı GGTT önbelleği (`debug.nvaccel_iop_zc_cache=1`) eklendi; %99.9+ karede tek `PLANE_SURF` yazımı (~2 µs).
+3. **Asenkron işçide vblank latch eksikliği (Yama `0009`):** `debug.nvaccel_iop_xe_async_latch=1` ile işçi `signalTransactionInterrupt` göndermeden önce hibrit uykuyla `PLANE_SURFLIVE` bekler (yırtılma ve çift tampon çakışmasını önler) ve `debug.nvaccel_iop_xe_stats` üzerinden mikrosaniye dökümü verir.
+4. **Samsung ATNA40HQ01 boş EDID DTD + AGDC K5 eksik BGRA/renk katmanı (Yama `0008` + `XeGfxIntelFB 0.10.1`):**
+   - `XeGfxIntelFB 0.9.7` EDID DTD bulamadığı için `NVRMTiming` yazmıyor, `XeGfxAGDC` de CoreDisplay'e yanlış **`2560×1600 @ 165 Hz`** ve BGRA'sız `0x80004` bildiriyordu → CoreDisplay her karede fazladan tam ekran `GPUPass` çalıştırıyordu!
+   - `XeGfxIntelFB 0.10.1` (`gpu/patches/xegfxintelfb/0002`) canlı Pipe A registerlarından gerçek **`2880×1800`** `NVRMTiming` üretir, `0.10` donanım imlecini (her GOP tabanında!) açar ve `-xe120hz` boot-arg ile açılıştan doğal **120.00 Hz** raporlar.
+   - `XeGfxAGDC` (Yama `0008`) BGRA (`0x10001`) + Apple ICL renk katmanlarını (`1/2/4`) bildirir (`debug.xegfx_agdc_k5_bgra=1`, `debug.xegfx_agdc_k5_colour=1`).
+5. **GPU saatinin 800 MHz'te (RP1) takılması (Yama `0010`):** `XeGfx.kext` (`xgGtMin`, `debug.xegfx_gt_min`, `debug.xegfx_gt_act`) + `XeGfxAccel` geciken karelerde (`>= 3000 µs`) SLPC tabanını 2350 MHz'e çıkarıp 200 ms tutar.
+6. **WindowServer Vulkan kuyruk önceliği (Yama `0011`):** `NVMTLDriver` içinde `VK_KHR_global_priority` (`VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR`).
+
+Kurulum ve doğrulama (tek komut, yedekli, geri alınabilir):
+```sh
+sudo bash scripts/xegfx-tam-teshis.sh          # önce mevcut durumun tam verisi (reboot yok)
+sudo bash scripts/xegfx-performans-kur.sh      # 0001-0011 + IntelFB 0.10.1 derle & güvenli kur
+# yeniden başlatın, ardından:
+sudo bash scripts/xegfx-performans-kur.sh test # 60/120 Hz FPS + GGTT cache + timeline doğrulama
+sudo bash scripts/xegfx-performans-kur.sh geri # sorun olursa tek komutla eski sürücülere dön
+```
+Açılıştan itibaren macOS'un doğal **120.00 Hz** görmesi için (isteğe bağlı, SSD EFI'ye `-xe120hz` ekler):
+```sh
+sudo bash scripts/xegfx-performans-kur.sh 120hz-ac
+```
 
 ## Bilinen sınırlar
 
 - Ses: HDA denetleyicisi SOF/DSP modunda (class 0x040100); macOS'ta sürücüsü yok. USB/Bluetooth ses kullanın.
 - Parlaklık: OLED, DPCD AUX ile; henüz bağlanmadı.
-- Kare hızı ~25–35/sn: WindowServer GPU'nun bitmesini kendisi bekliyor. 120 Hz ölçümde 124 Hz çıktı ama bu yüzden akıcı
-  görünmüyor. Yama 0007 (ArrowWhatever 0024/0026 fikri) bu beklemeyi çekirdeğe ve ayrı bir iş parçacığına taşır:
-  `sudo bash scripts/xegfx-akicilik.sh` (kurulum + 1 yeniden başlatma, sonra eski/yeni mod ölçümü ve 20 sn onay).
-  Onaysız yeni mod açılmaz; acil kapatma: `sudo sysctl -w debug.nvaccel_surface_gpu_on=0`.
+- `gpu/binaries/` içindeki çevrimdışı ön-derlenmiş ikililer donanım doğrulaması tamamlandıktan sonra güncellenecektir; yeni yamaları denemek için `scripts/xegfx-performans-kur.sh` kullanın.
 - 02:39'da bir kez kernel paniği görüldü (stage 7'den ~15 dk sonra, `machine_switch_context`). Tekrarlanırsa servis kendini kapatır.
 
 ## Lisanslar

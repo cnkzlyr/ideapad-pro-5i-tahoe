@@ -1,0 +1,147 @@
+From 58a47f656492ba3240327d7b8c8970261f157d79 Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Wed, 2 Dec 2026 14:39:59 +0000
+Subject: [PATCH] local: AGDC K5 BGRA plane format (0x10001) and colour stages
+ (1/2/4)
+
+CoreDisplay previously saw pixel format mask 0x80004 (no BGRA) and no colour stages,
+forcing an extra full-screen 2880x1800 Metal GPUPass on every frame.
+Ported from Mountainatic/ArrowWhatever 0030 onto WTLIntelGfx 137618a.
+Kill switches: debug.xegfx_agdc_k5_bgra=0, debug.xegfx_agdc_k5_colour=0,
+boot-args xegfxagdcnobgra=1, xegfxagdcnocolour=1.
+---
+ kexts/XeGfxAGDC/nvrm-agdc-k5.h | 37 +++++++++++++++++++++++++++++++---
+ kexts/XeGfxAGDC/nvrm-agdc.cpp  | 12 ++++++++++-
+ 2 files changed, 45 insertions(+), 4 deletions(-)
+
+diff --git a/kexts/XeGfxAGDC/nvrm-agdc-k5.h b/kexts/XeGfxAGDC/nvrm-agdc-k5.h
+index 178185c..92d94e7 100644
+--- a/kexts/XeGfxAGDC/nvrm-agdc-k5.h
++++ b/kexts/XeGfxAGDC/nvrm-agdc-k5.h
+@@ -87,13 +87,19 @@ static inline void nvk5_fill_link_port(struct NVAGDCLinkConfig *l, const uint32_
+     nvk5_fill_link(l, t); l->port = port;
+ }
+ 
++static int nvk5_colour_on = 1;   // debug.xegfx_agdc_k5_colour; boot-arg xegfxagdcnocolour starts it at 0
++static int nvk5_bgra_on = 1;     // debug.xegfx_agdc_k5_bgra; boot-arg xegfxagdcnobgra starts it at 0 (the old 0x80004 mask)
++
+ static inline void nvk5_fill_planescaler(struct NVAGDCFBExtCap *c, const uint32_t *t)
+ {
+     uint32_t idx = c->fbIndex, type = c->type; nvk5_zero(c, sizeof *c); c->fbIndex = idx; c->type = type;
+     c->count = 1;
+     uint8_t *e = c->entry[0]; uint32_t w = t[NVK5_T_HVIS], h = t[NVK5_T_VVIS];
+-    nvk5_put32(e, 0x000, 0x80004);
+-    nvk5_put32(e, 0x004, 0);
++    // CoreDisplay's SupportsPixelFormat('BGRA') needs AGDC bits 0 and 16 (0x10001) and e+4 = 1 (Apple ICL).
++    // Without them CoreDisplay assumes the plane cannot scan WindowServer's BGRA composite directly and runs
++    // an extra full-screen Metal GPUPass on every single frame (based on Mountainatic/ArrowWhatever 0030).
++    nvk5_put32(e, 0x000, nvk5_bgra_on ? 0x10001u : 0x80004u);
++    nvk5_put32(e, 0x004, nvk5_bgra_on ? 1u : 0u);
+     nvk5_put32(e, 0x01c, 1);
+     nvk5_put32(e, 0x024, h); nvk5_put32(e, 0x028, w); nvk5_put32(e, 0x02c, h); nvk5_put32(e, 0x030, w);
+     nvk5_put32(e, 0x034, 0x70007);
+@@ -104,9 +110,31 @@ static inline void nvk5_fill_planescaler(struct NVAGDCFBExtCap *c, const uint32_
+     nvk5_put32(e, 0x1c0, 0);
+ }
+ 
++// Display pipe colour stages matching Apple ICL built-in panel: type 1 = CSC matrix (-1..1), types 2 & 4 = 1024-entry LUTs.
++// Without these CoreDisplay concludes "plane with no gamma" and inserts a full-screen LUT GPUPass every frame.
++static inline int nvk5_fill_colour(struct NVAGDCFBExtCap *c)
++{
++    uint32_t idx = c->fbIndex, type = c->type; uint8_t *e = c->entry[0];
++    if (type != 1 && type != 2 && type != 4) return 0;
++    nvk5_zero(c, sizeof *c); c->fbIndex = idx; c->type = type; c->count = 1;
++    if (type == 1) {
++        nvk5_put32(e, 0x00, 5); nvk5_put32(e, 0x10, 8); nvk5_put32(e, 0x20, 0x30700);
++        nvk5_put32(e, 0x24, 0xbf800000u); nvk5_put32(e, 0x28, 0x3f800000u);   // -1.0 .. 1.0
++    } else {
++        nvk5_put32(e, 0x00, type == 2 ? 0x101001u : 0x100001u);
++        nvk5_put32(e, 0x04, type == 2 ? 3u : 2u);
++        nvk5_put32(e, 0x0c, type == 2 ? 0x41855555u : 0x41055555u);           // 16.67 ms / 8.33 ms apply latency
++        nvk5_put32(e, 0x10, type == 2 ? 0x10u : 0x8u);
++        nvk5_put32(e, 0x20, 0); nvk5_put32(e, 0x24, 0x3f800000u);             // 0.0 .. 1.0
++        nvk5_put32(e, 0x28, 0x400);                                           // 1024 entries
++    }
++    return 1;
++}
++
+ #define NVK5_R_UNSUPPORTED  0
+ #define NVK5_R_LINK         1
+ #define NVK5_R_CAPS         2
++#define NVK5_R_COLOUR       3
+ #define NVK5_R_BADARG     (-1)
+ #define NVK5_R_NOTFOUND   (-2)
+ struct nvk5_head { const uint32_t *t; unsigned long tBytes; };
+@@ -125,7 +153,10 @@ static inline int nvk5_answer_heads(unsigned cmd, const void *in, unsigned long
+     }
+     uint32_t idx = link ? (uint32_t)((struct NVAGDCLinkConfig *)out)->id : ((struct NVAGDCFBExtCap *)out)->fbIndex;
+     *idxOut = (int32_t)idx;
+-    if (!link && ((struct NVAGDCFBExtCap *)out)->type != NVK5_CAP_PLANESCALER) return NVK5_R_UNSUPPORTED;
++    if (!link && ((struct NVAGDCFBExtCap *)out)->type != NVK5_CAP_PLANESCALER) {
++        if (idx >= nh || !nvk5_colour_on) return NVK5_R_UNSUPPORTED;
++        return nvk5_fill_colour((struct NVAGDCFBExtCap *)out) ? NVK5_R_COLOUR : NVK5_R_UNSUPPORTED;
++    }
+     if (idx >= nh) { *why = link ? 0x11 : 0x21; return NVK5_R_BADARG; }
+     const uint32_t *t = h[idx].t;
+     int bad = t ? nvk5_timing_bad(t, h[idx].tBytes) : 0x31;
+diff --git a/kexts/XeGfxAGDC/nvrm-agdc.cpp b/kexts/XeGfxAGDC/nvrm-agdc.cpp
+index df0e696..8e143ed 100644
+--- a/kexts/XeGfxAGDC/nvrm-agdc.cpp
++++ b/kexts/XeGfxAGDC/nvrm-agdc.cpp
+@@ -96,7 +96,7 @@ static_assert(sizeof(NVAGDCVendorInfo) == 0x2c, "AGDCVendorInfo_t is 0x2c");
+ static_assert(sizeof(NVAGDCGPUCapability) == 0xdc, "AGDCGPUCapability_t is 0xdc");
+ 
+ static int    gAgdcK5 = 0;
+-static SInt64 gAgdcK5Link = 0, gAgdcK5Caps = 0;
++static SInt64 gAgdcK5Link = 0, gAgdcK5Caps = 0, gAgdcK5Colour = 0;
+ static int    gAgdcK5Why = 0;
+ static SInt64 gAgdcCmds = 0, gAgdcUnsupported = 0;
+ static int    gAgdcLastRefused = 0;
+@@ -165,6 +165,7 @@ static IOReturn nvdaK5Answer(IOService *fb, unsigned int cmd, unsigned long *in,
+     if (bit) OSBitOrAtomic(bit, (volatile UInt32 *)&gAgdcK5Asked);
+     if (r == NVK5_R_LINK) { OSAddAtomic64(1, &gAgdcK5Link); OSBitOrAtomic(bit, (volatile UInt32 *)&gAgdcK5LinkMask); return kIOReturnSuccess; }
+     if (r == NVK5_R_CAPS) { OSAddAtomic64(1, &gAgdcK5Caps); OSBitOrAtomic(bit, (volatile UInt32 *)&gAgdcK5CapsMask); return kIOReturnSuccess; }
++    if (r == NVK5_R_COLOUR) { OSAddAtomic64(1, &gAgdcK5Colour); return kIOReturnSuccess; }
+     if (r == NVK5_R_UNSUPPORTED) return kIOReturnUnsupported;
+     if (r == NVK5_R_NOTFOUND && idx >= 0 && (unsigned)idx < nh && !slot[idx]) why = 0x30;
+     gAgdcK5Why = why; gAgdcK5LastRefusedIdx = idx;
+@@ -395,6 +396,9 @@ SYSCTL_QUAD(_debug, OID_AUTO, nvrmfb_agdc_client_set, CTLFLAG_RD | CTLFLAG_LOCKE
+ SYSCTL_INT (_debug, OID_AUTO, nvrmfb_agdc_fbcapex, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &gAgdcFbcapex, 0, "1 = also answer 0x711 types 1, 2, 4, 8 (needs K5; boot-arg xegfxagdc_fbcapex sets it at load)");
+ SYSCTL_INT (_debug, OID_AUTO, nvrmfb_agdc_fbcapex_asked, CTLFLAG_RD | CTLFLAG_LOCKED, &gAgdcFbcapexAsked, 0, "bit t = a 0x711 request named type t");
+ SYSCTL_INT (_debug, OID_AUTO, nvrmfb_agdc_fbcapex_served, CTLFLAG_RD | CTLFLAG_LOCKED, &gAgdcFbcapexServed, 0, "bit t = a 0x711 request for type t answered by the fbcapex switch");
++SYSCTL_INT (_debug, OID_AUTO, xegfx_agdc_k5_bgra, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &nvk5_bgra_on, 0, "1 = advertise BGRA (0x10001) on plane capability so CoreDisplay skips per-frame GPUPass (boot-arg xegfxagdcnobgra=1 disables)");
++SYSCTL_INT (_debug, OID_AUTO, xegfx_agdc_k5_colour, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &nvk5_colour_on, 0, "1 = advertise display pipe colour stages 1/2/4 (boot-arg xegfxagdcnocolour=1 disables)");
++SYSCTL_QUAD(_debug, OID_AUTO, xegfx_agdc_k5_colour_answers, CTLFLAG_RD | CTLFLAG_LOCKED, &gAgdcK5Colour, "colour-stage capability queries answered");
+ #endif
+ SYSCTL_QUAD(_debug, OID_AUTO, nvrmfb_agdc_rescans, CTLFLAG_RD | CTLFLAG_LOCKED, &gAgdcRescans, "slot-table rescans done while answering 0x980 (a framebuffer that started after boot)");
+ SYSCTL_INT (_debug, OID_AUTO, nvrmfb_agdc_maxfb,   CTLFLAG_RD | CTLFLAG_LOCKED, &gAgdcMaxFBOut, 0, "maxFramebuffers in our last 0x980 reply (0 = never asked)");
+@@ -416,6 +420,8 @@ static void nvdaAgdcRemoveSysctl(void)
+ #ifdef NMX_XEGFX
+     sysctl_unregister_oid(&sysctl__debug_nvrmfb_agdc_fbcapex); sysctl_unregister_oid(&sysctl__debug_nvrmfb_agdc_fbcapex_asked);
+     sysctl_unregister_oid(&sysctl__debug_nvrmfb_agdc_fbcapex_served);
++    sysctl_unregister_oid(&sysctl__debug_xegfx_agdc_k5_bgra);
++    sysctl_unregister_oid(&sysctl__debug_xegfx_agdc_k5_colour); sysctl_unregister_oid(&sysctl__debug_xegfx_agdc_k5_colour_answers);
+ #endif
+ }
+ static void nvdaAgdcInstallSysctl(void)
+@@ -432,6 +438,8 @@ static void nvdaAgdcInstallSysctl(void)
+ #ifdef NMX_XEGFX
+     sysctl_register_oid(&sysctl__debug_nvrmfb_agdc_fbcapex); sysctl_register_oid(&sysctl__debug_nvrmfb_agdc_fbcapex_asked);
+     sysctl_register_oid(&sysctl__debug_nvrmfb_agdc_fbcapex_served);
++    sysctl_register_oid(&sysctl__debug_xegfx_agdc_k5_bgra);
++    sysctl_register_oid(&sysctl__debug_xegfx_agdc_k5_colour); sysctl_register_oid(&sysctl__debug_xegfx_agdc_k5_colour_answers);
+ #endif
+ }
+ 
+@@ -450,6 +458,8 @@ bool NVDAGDCLoader::start(IOService *provider)
+     if (!IOService::start(provider)) return false;
+ #ifdef NMX_XEGFX
+     { int v = 0; if (PE_parse_boot_argn("xegfxagdc_fbcapex", &v, sizeof v)) gAgdcFbcapex = v != 0; }   // <wtl> A/B switch, off by default </wtl>
++    { int v = 0; if (PE_parse_boot_argn("xegfxagdcnobgra", &v, sizeof v)) nvk5_bgra_on = 0; }
++    { int v = 0; if (PE_parse_boot_argn("xegfxagdcnocolour", &v, sizeof v)) nvk5_colour_on = 0; }
+ #endif
+     nvdaAgdcInstallSysctl(); FBLOG("loaded; idle until `sysctl debug.%s=1`", sysctl__debug_nvrmfb_agdc.oid_name); return true;
+ }
+-- 
+2.56.1
+

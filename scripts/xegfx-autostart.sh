@@ -38,11 +38,13 @@ sysctl -w debug.xegfx_agdc=1 >/dev/null
 A=0; for _ in 1 2 3 4 5; do A=$(sysctl -n debug.xegfx_agdc 2>/dev/null || echo 0); [ "$A" = 1 ] && break; sleep 1; done
 [ "$A" = 1 ] || { echo "AGDC acilamadi"; rm -f "$D/autostart.inprogress"; exit 1; }
 sysctl -w debug.xegfx_agdc_k5=1 >/dev/null
+sysctl -w debug.xegfx_agdc_k5_bgra=1 debug.xegfx_agdc_k5_colour=1 >/dev/null 2>&1 || true
 sysctl -w debug.nvaccelfb=1 >/dev/null || { echo "nvaccelfb yazilamadi"; rm -f "$D/autostart.inprogress"; exit 1; }
 sleep 1; sysctl -w debug.nvaccelfb=3 >/dev/null; sysctl -w debug.nvaccel_iop=1 >/dev/null || true
 [ "$(sysctl -n debug.nvaccel_heads_piped 2>/dev/null || echo 0)" != 0 ] || { echo "pipe yok"; rm -f "$D/autostart.inprogress"; exit 1; }
-sysctl -w debug.nvaccel_iop_zcflip=1 debug.nvaccel_iop_zc_nowait=1 >/dev/null 2>&1 || true
-# akici mod (WindowServer GPU'yu beklemez, flip ayri is parcaciginda): yalniz xegfx-akicilik.sh ile onaylandiysa
+sysctl -w debug.nvaccel_iop_zcflip=1 debug.nvaccel_iop_zc_nowait=1 debug.nvaccel_iop_zc_cache=1 >/dev/null 2>&1 || true
+sysctl -w debug.nvaccel_iop_xe_async=1 debug.nvaccel_iop_xe_async_latch=1 debug.nvaccel_iop_xe_boost_us=3000 >/dev/null 2>&1 || true
+# akici mod (WindowServer GPU'yu beklemez, flip ayri is parcaciginda): yalniz onaylandiysa
 if [ -f "$D/akici" ]; then sysctl -w debug.nvaccel_surface_gpu_on=1 >/dev/null 2>&1 && echo "akici mod"
 else sysctl -w debug.nvaccel_surface_gpu_on=0 >/dev/null 2>&1 || true; fi
 # riskli kisim (asamalar) bitti: bundan sonraki bir yeniden baslatma panik sayilmasin
@@ -67,4 +69,4 @@ for _ in $(seq 1 90); do
 done
 rm -f "$D/autostart.inprogress"; touch "$D/autostart.ok"
 [ -f "$D/hz120" ] && sysctl -w debug.nvaccel_xe_vtotal=1920 >/dev/null 2>&1 && echo "120 Hz"
-echo "tamam: $(sysctl -n debug.nvaccel_iop_ok) kare, flip $(sysctl -n debug.nvaccel_iop_zcflip)"
+echo "tamam: $(sysctl -n debug.nvaccel_iop_ok) kare, flip $(sysctl -n debug.nvaccel_iop_zcflip), stats: $(sysctl -n debug.nvaccel_iop_xe_stats 2>/dev/null || echo n/a)"

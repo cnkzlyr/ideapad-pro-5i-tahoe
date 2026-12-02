@@ -48,4 +48,16 @@ Bu son hal bugün kullanılan config'tir (sonraki `oncesi-touchpad`, `oncesi-xeg
 | Hazır derlenmiş sürücüler + internetsiz kurulum | `gpu/binaries`, `gpu/kur-offline.sh`, [`OFFLINE-KURULUM.md`](OFFLINE-KURULUM.md) |
 | EFI depoya eklendi (SMBIOS silinmiş) | `EFI/` |
 
-Ayrıntılar ve kronolojik sorun/çözüm tablosu: [`GPU-HIZLANDIRMA.md`](GPU-HIZLANDIRMA.md).
+## 4. 60/120 Hz Akıcılık & 6 Darboğaz Çözüm Paketi (Antigravity, 2026-12-02)
+
+| Ne | Nerede |
+|---|---|
+| Canlı özellik durum matrisi, 6 kök neden analizi ve deneme günlüğü | [`DURUM-RAPORU.md`](DURUM-RAPORU.md) |
+| AGDC K5 BGRA (`0x10001`) + Apple ICL renk katmanları (`1/2/4`) — her karedeki ekstra CoreDisplay GPUPass'i kaldırır | `gpu/patches/wtlintelgfx/0008-local-agdc-k5-bgra-and-colour-stages.patch` |
+| Yama `0007` senkron `nvSurfWaitReady` / `iopMapSurface` sıralama hatası düzeltmesi + 4-slot GGTT önbelleği + işçide hibrit vblank latch + `debug.nvaccel_iop_xe_stats` | `gpu/patches/wtlintelgfx/0009-local-zcflip-fastpath-ggtt-cache-latch-and-stats.patch` |
+| Geciken karelerde SLPC GPU saat tabanını 800 MHz → 2350 MHz yükseltme (`xgGtMin`, `debug.xegfx_gt_min`, `debug.xegfx_gt_act`) | `gpu/patches/wtlintelgfx/0010-local-slpc-gt-clock-floor-boost.patch` |
+| WindowServer için `VK_KHR_global_priority` (`HIGH`) Vulkan kuyruğu | `gpu/patches/wtlintelgfx/0011-local-plugin-ws-high-global-priority.patch` |
+| `XeGfxIntelFB 0.10.1`: her GOP tabanında donanım imleci + ATNA40HQ01 için Pipe A canlı `2880×1800` `NVRMTiming` + uyarlanır VBL + isteğe bağlı `-xe120hz` doğal açılış 120 Hz | `gpu/patches/xegfxintelfb/0002-xifb-0.10-bootvram-hwcursor-pipetiming-vbl-120hz.patch` |
+| Salt-okunur tam GPU/Hz/HW-cursor/AGDC/SLPC teşhis + tek komut derle/kur/test/geri-al | `scripts/xegfx-tam-teshis.sh`, `scripts/xegfx-performans-kur.sh`, `scripts/xegfx-autostart.sh` |
+
+Ayrıntılar ve kronolojik sorun/çözüm tablosu: [`GPU-HIZLANDIRMA.md`](GPU-HIZLANDIRMA.md) · Canlı durum: [`DURUM-RAPORU.md`](DURUM-RAPORU.md).

@@ -42,22 +42,24 @@ Bu depo, **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)** üze
 * [`scripts/xegfx-otomatik.sh`](scripts/xegfx-otomatik.sh) — Açılışta GPU'yu otomatik devreye alan LaunchDaemon'u kurar (`kaldir` ile kaldırır)
 * [`scripts/xegfx-autostart.sh`](scripts/xegfx-autostart.sh) — O servisin çalıştırdığı script (aşamalar, arming, flip, panik/döngü koruması)
 * [`scripts/xegfx-hepsi.sh`](scripts/xegfx-hepsi.sh) — Tek komutla elle devreye alma (`flip` ile zero-copy flip)
+* [`scripts/xegfx-performans-kur.sh`](scripts/xegfx-performans-kur.sh) — **60/120 Hz Akıcılık & Performans Paketi (Yamalar `0008`–`0011` + `IntelFB 0.10.1`)**: senkron bekleme düzeltmesi, 4-slot GGTT önbelleği, hibrit vblank latch, AGDC K5 BGRA/renk, Pipe A `2880×1800` `NVRMTiming`, donanım imleci, SLPC 2350 MHz boost ve `-xe120hz` (`test`, `120hz-ac`, `geri`)
+* [`scripts/xegfx-tam-teshis.sh`](scripts/xegfx-tam-teshis.sh) — Salt-okunur tam GPU/60-120 Hz/donanım imleci/AGDC/SLPC/GGTT cache teşhis raporu
 * [`scripts/xegfx-120hz.sh`](scripts/xegfx-120hz.sh) — 120 Hz (deneysel): sürücüyü kurar, 20 sn onaylı test, onaysız kendiliğinden 60 Hz'e döner
-* [`scripts/xegfx-akicilik.sh`](scripts/xegfx-akicilik.sh) — Kare/sn darboğazı (deneysel): WindowServer GPU'yu beklemez, ekran çevirme ayrı iş parçacığında; eski/yeni mod ölçümü + 20 sn onay
+* [`scripts/xegfx-akicilik.sh`](scripts/xegfx-akicilik.sh) — Kare/sn darboğazı (önceki yama 0007 testi)
 * [`scripts/5-xegfx-test.sh`](scripts/5-xegfx-test.sh), [`scripts/6-xegfx-arm.sh`](scripts/6-xegfx-arm.sh) — Aşama 1-7 testi ve WindowServer arming
 * [`scripts/6a-plugin-guncelle.sh`](scripts/6a-plugin-guncelle.sh), [`scripts/6b-zcflip-kur.sh`](scripts/6b-zcflip-kur.sh) — Metal plugin güncellemesi ve zero-copy flip sürücüsü kurulumu
-* Teşhis: [`xegfx-ab.sh`](scripts/xegfx-ab.sh), [`xegfx-ab2.sh`](scripts/xegfx-ab2.sh), [`xegfx-flip-teshis.sh`](scripts/xegfx-flip-teshis.sh), [`xegfx-hz-teshis.sh`](scripts/xegfx-hz-teshis.sh)
+* Teşhis: [`xegfx-ab.sh`](scripts/xegfx-ab.sh), [`xegfx-ab2.sh`](scripts/xegfx-ab2.sh), [`xegfx-flip-teshis.sh`](scripts/xegfx-flip-teshis.sh), [`xegfx-hz-teshis.sh`](scripts/xegfx-hz-teshis.sh), [`xegfx-gpu-teshis.sh`](scripts/xegfx-gpu-teshis.sh), [`xegfx-ws-teshis.sh`](scripts/xegfx-ws-teshis.sh)
 
 ### Depo yapısı
 | Klasör | İçerik |
 |---|---|
 | [`EFI/`](EFI) | Çalışan OpenCore EFI'si (`EFI/OC` + `EFI/Boot/BOOTx64.efi`). `config.plist` geçmişi git log'unda adım adım |
 | [`gpu/binaries/`](gpu/binaries) | Kurulu XeGfx / XeGfxAccel / XeGfxAGDC / XeGfxIntelFB kextleri + `GPUBundles.tar.xz` (Metal plugin, Mesa ANV) |
-| [`gpu/patches/`](gpu/patches) | WTLIntelGfx (`137618a` üzerine 6 yama) ve XeGfxIntelFB yerel yamaları |
+| [`gpu/patches/`](gpu/patches) | WTLIntelGfx (`137618a` üzerine 11 yama: `0001`–`0011`) ve XeGfxIntelFB (`0.10.1`) yerel yamaları |
 | [`gpu/licenses/`](gpu/licenses) | Üçüncü parti lisanslar |
 | [`system/`](system) | `/usr/local/bin` yardımcıları ve LaunchDaemon |
 | [`scripts/`](scripts) | Kurulum, ayar ve teşhis scriptleri |
-| [`DOCS/`](DOCS) | Kılavuzlar: [GPU](DOCS/GPU-HIZLANDIRMA.md), [internetsiz kurulum](DOCS/OFFLINE-KURULUM.md), [denetim raporu](DOCS/2026-12-02-denetim-raporu.md), [değişiklik geçmişi](DOCS/DEGISIKLIK-GECMISI.md), [günlük](DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md) |
+| [`DOCS/`](DOCS) | Kılavuzlar: [**Canlı Durum Raporu**](DOCS/DURUM-RAPORU.md), [GPU](DOCS/GPU-HIZLANDIRMA.md), [internetsiz kurulum](DOCS/OFFLINE-KURULUM.md), [denetim raporu](DOCS/2026-12-02-denetim-raporu.md), [değişiklik geçmişi](DOCS/DEGISIKLIK-GECMISI.md), [günlük](DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md) |
 
 ---
 

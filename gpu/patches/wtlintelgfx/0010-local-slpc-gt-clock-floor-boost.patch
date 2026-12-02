@@ -1,0 +1,298 @@
+From 34d6626b0708842a0afa38cd9a7a31149210de64 Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Wed, 2 Dec 2026 14:44:23 +0000
+Subject: [PATCH] local: SLPC GPU clock floor boost on late compositor frames
+ (xgGtMin + debug.xegfx_gt_min)
+
+Because WindowServer waits on plugin surface marks rather than i915 fences,
+i915 waitboost never triggers and GuC SLPC pins the Arc 140T at 800 MHz
+instead of its 2350 MHz peak (~3x slower).
+- XeGfx: exposes xg_i915_gt_act_mhz/min_mhz/max_mhz, platform call xgGtMin,
+  and sysctls debug.xegfx_gt_act / debug.xegfx_gt_min.
+- XeGfxAccel: when a composite mark wait exceeds debug.nvaccel_iop_xe_boost_us
+  (default 3000 us), an async thread_call raises SLPC min freq and holds it for
+  debug.nvaccel_iop_xe_boost_hold_ms (200 ms) after the last late frame.
+---
+ kexts/XeGfxAccel/accel/nvrm-accel.cpp | 91 +++++++++++++++++++++++++++
+ shim/include/xg_i915.h                |  4 ++
+ shim/src/xnu/xg_kext.cpp              | 37 +++++++++++
+ xkpi/src/i915/xg_i915_exec.c          | 58 +++++++++++++++++
+ 4 files changed, 190 insertions(+)
+
+diff --git a/kexts/XeGfxAccel/accel/nvrm-accel.cpp b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+index 06e641d..e53dd69 100644
+--- a/kexts/XeGfxAccel/accel/nvrm-accel.cpp
++++ b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+@@ -1678,6 +1678,29 @@ SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_xe_async_drop, CTLFLAG_RD | CTLFLAG_LO
+ SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_xe_async_fail, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, &gCntXeAsyncFail, "worker flips that failed (3 in a row switch the worker off)");
+ SYSCTL_PROC(_debug, OID_AUTO, nvaccel_iop_xe_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, 0, 0,
+             nvaccel_iop_xe_stats_sysctl, "A", "last async Intel flip timeline (us) and GGTT cache hit/miss counters");
++// local: late-frame SLPC GPU clock floor boost (ArrowWhatever 0035/0036). When a composite takes >= boost_us
++// (default 3000 us), a dedicated thread_call raises SLPC min freq via XeGfx's "xgGtMin" and holds it for hold_ms
++// after the last late frame so SLPC does not stay pinned at RP1 (~800 MHz instead of 2350 MHz).
++static int gXeBoostUs = 3000;
++static int gXeBoostHoldMs = 200;
++static int gXeBoostMhz = 0;
++static int gXeBoostFloor = 0;
++static int gXeBoostSaved = 0;
++static SInt64 gCntXeBoosts, gCntXeLate;
++static uint64_t gXeBoostUntil;
++static IOLock *gXeBoostLock;
++static struct thread_call *gXeBoostCall;
++static struct thread_call *gXeBoostExpireCall;
++SYSCTL_INT(_debug, OID_AUTO, nvaccel_iop_xe_boost_us, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &gXeBoostUs, 0,
++           "late-frame threshold in us to raise GPU SLPC min clock (0 = off)");
++SYSCTL_INT(_debug, OID_AUTO, nvaccel_iop_xe_boost_hold_ms, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &gXeBoostHoldMs, 0,
++           "how long in ms to keep GPU SLPC min clock raised after the last late frame");
++SYSCTL_INT(_debug, OID_AUTO, nvaccel_iop_xe_boost_mhz, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &gXeBoostMhz, 0,
++           "target boosted GPU SLPC min MHz (0 = GT max soft limit)");
++SYSCTL_INT(_debug, OID_AUTO, nvaccel_iop_xe_boost_floor, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, &gXeBoostFloor, 0,
++           "currently active boosted GPU SLPC floor MHz (0 = idle/unboosted)");
++SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_xe_boosts, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, &gCntXeBoosts, "SLPC floor boosts triggered");
++SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_xe_late, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, &gCntXeLate, "compositor frames whose GPU wait exceeded boost_us");
+ static void nvXeZcSysctls(void)
+ {
+     int z = 0;
+@@ -1685,6 +1708,9 @@ static void nvXeZcSysctls(void)
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_async);       sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_async_latch);
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_async_flips); sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_async_drop);
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_async_fail);  sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_stats);
++    sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_boost_us);    sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_boost_hold_ms);
++    sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_boost_mhz);   sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_boost_floor);
++    sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_boosts);      sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_late);
+     z = 0;
+     if (PE_parse_boot_argn("xezcflip", &z, sizeof z)) gIopZc = z ? 1 : 0;
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_zcflip);     sysctl_register_oid(&sysctl__debug_nvaccel_iop_zc_flips);
+@@ -2210,6 +2236,67 @@ static bool nvXeAsyncBusy(const void *pipe)
+ {
+     return gXeAs.pipe == pipe && __atomic_load_n(&gXeAs.busy, __ATOMIC_ACQUIRE);
+ }
++static void nvXeBoostExpire(void *, void *)
++{
++    if (!gXeBoostLock) return;
++    IOLockLock(gXeBoostLock);
++    const uint64_t now = mach_absolute_time();
++    if (gXeBoostFloor && now < gXeBoostUntil) {
++        thread_call_enter_delayed(gXeBoostExpireCall, gXeBoostUntil);
++        IOLockUnlock(gXeBoostLock);
++        return;
++    }
++    const int restore = gXeBoostFloor ? gXeBoostSaved : 0;
++    gXeBoostFloor = 0;
++    IOLockUnlock(gXeBoostLock);
++    if (restore > 0) {
++        int cur = 0;
++        (void)nvXeZcCall("xgGtMin", (void *)(intptr_t)restore, &cur, nullptr, nullptr);
++    }
++}
++static void nvXeBoostWork(void *, void *)
++{
++    if (!gXeBoostLock) return;
++    IOLockLock(gXeBoostLock);
++    const bool already = gXeBoostFloor != 0;
++    const int wantMhz = gXeBoostMhz;
++    const uint64_t until = gXeBoostUntil;
++    IOLockUnlock(gXeBoostLock);
++    if (already) return;
++    int curMin = 0, maxMhz = 0;
++    if (nvXeZcCall("xgGtMin", (void *)(intptr_t)0, &curMin, &maxMhz, nullptr) != kIOReturnSuccess || maxMhz <= 0) return;
++    const int target = (wantMhz > 0 && wantMhz <= maxMhz) ? wantMhz : maxMhz;
++    if (curMin >= target) return;
++    int newMin = 0;
++    if (nvXeZcCall("xgGtMin", (void *)(intptr_t)target, &newMin, nullptr, nullptr) != kIOReturnSuccess) return;
++    IOLockLock(gXeBoostLock);
++    gXeBoostSaved = curMin;
++    gXeBoostFloor = newMin > 0 ? newMin : target;
++    const uint64_t dl = gXeBoostUntil > until ? gXeBoostUntil : until;
++    if (gXeBoostExpireCall) thread_call_enter_delayed(gXeBoostExpireCall, dl);
++    IOLockUnlock(gXeBoostLock);
++    OSAddAtomic64(1, &gCntXeBoosts);
++}
++static void nvXeBoostKick(void)
++{
++    if (gXeBoostUs <= 0) return;
++    if (!gXeBoostLock) {
++        IOLock *l = IOLockAlloc();
++        if (l && !OSCompareAndSwapPtr(nullptr, l, (void *volatile *)&gXeBoostLock)) IOLockFree(l);
++    }
++    if (!gXeBoostLock) return;
++    if (!gXeBoostCall) gXeBoostCall = thread_call_allocate(nvXeBoostWork, nullptr);
++    if (!gXeBoostExpireCall) gXeBoostExpireCall = thread_call_allocate(nvXeBoostExpire, nullptr);
++    if (!gXeBoostCall || !gXeBoostExpireCall) return;
++    uint64_t dl = 0;
++    const uint32_t hold = (uint32_t)(gXeBoostHoldMs > 20 ? gXeBoostHoldMs : 20);
++    clock_interval_to_deadline(hold, kMillisecondScale, &dl);
++    IOLockLock(gXeBoostLock);
++    gXeBoostUntil = dl;
++    const bool needRaise = (gXeBoostFloor == 0);
++    IOLockUnlock(gXeBoostLock);
++    if (needRaise) thread_call_enter(gXeBoostCall);
++}
+ static void nvXeAsyncRun(void *, void *)
+ {
+     static uint64_t lastDoneAbs;
+@@ -2222,6 +2309,10 @@ static void nvXeAsyncRun(void *, void *)
+         nvSurfWaitReady(sid);
+         const uint64_t t1 = mach_absolute_time();
+         const uint64_t markUs = nvXeUs(t0);
++        if (gXeBoostUs > 0 && markUs >= (uint64_t)gXeBoostUs) {
++            OSAddAtomic64(1, &gCntXeLate);
++            nvXeBoostKick();
++        }
+         uint32_t want = 0;
+         const bool flipped = nvAccelXeZcFlip(e->pci, s, h, pitch, &want);
+         const uint64_t t2 = mach_absolute_time();
+diff --git a/shim/include/xg_i915.h b/shim/include/xg_i915.h
+index 68bb0ac..8f8f38a 100644
+--- a/shim/include/xg_i915.h
++++ b/shim/include/xg_i915.h
+@@ -55,6 +55,10 @@ int xg_i915_reserve_bootfb(unsigned long long offset, unsigned long long size);
+ int xg_flip_init(unsigned long long surface_bytes, unsigned int slots, unsigned long long *ggtt_out, unsigned int *count_out);
+ int xg_flip_map(unsigned int slot, unsigned long long surface_bytes, const unsigned long long *phys, unsigned int npages);
+ int xg_flip_unmap(unsigned int slot, unsigned long long surface_bytes);
++/* SLPC GT clock frequency control (MHz, or -errno) */
++int xg_i915_gt_act_mhz(void);
++int xg_i915_gt_min_mhz(int set_mhz);
++int xg_i915_gt_max_mhz(void);
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/shim/src/xnu/xg_kext.cpp b/shim/src/xnu/xg_kext.cpp
+index 77d0beb..2810f67 100644
+--- a/shim/src/xnu/xg_kext.cpp
++++ b/shim/src/xnu/xg_kext.cpp
+@@ -166,6 +166,14 @@ XeGfxResident::callPlatformFunction(const OSSymbol *name, bool wait, void *p1, v
+ 		    (unsigned int)(uintptr_t)p3) == 0 ? kIOReturnSuccess : kIOReturnError;
+ 	if (name && name->isEqualTo("xgFlipUnmap"))
+ 		return xg_flip_unmap((unsigned int)(uintptr_t)p1, (unsigned long long)(uintptr_t)p2) == 0 ? kIOReturnSuccess : kIOReturnError;
++	/* "xgGtMin" (int set_mhz or 0 to read, int *min_out, int *max_out): SLPC min frequency boost for late compositor frames */
++	if (name && name->isEqualTo("xgGtMin") && p2) {
++		const int r = xg_i915_gt_min_mhz((int)(intptr_t)p1);
++		*(int *)p2 = r;
++		if (p3)
++			*(int *)p3 = xg_i915_gt_max_mhz();
++		return r < 0 ? kIOReturnError : kIOReturnSuccess;
++	}
+ 	/* "xgTrace" (const char *line): XeGfxAccel's state, stored with the console trace (thread context only) */
+ 	if (name && name->isEqualTo("xgTrace") && p1 && gLogLock) {
+ 		IOInterruptState is = IOSimpleLockLockDisableInterrupt(gLogLock);
+@@ -788,12 +796,41 @@ SYSCTL_PROC(_debug, OID_AUTO, xegfx_log, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_L
+ SYSCTL_STRING(_debug, OID_AUTO, xegfx_env, CTLFLAG_RW | CTLFLAG_LOCKED, xg_env, sizeof(xg_env),
+     "tunables for the stages, name=value pairs");
+ 
++static int
++xegfx_gt_act_sysctl(struct sysctl_oid *, void *, int, struct sysctl_req *req)
++{
++	int v = xg_i915_gt_act_mhz();
++	if (v < 0)
++		v = 0;
++	return SYSCTL_OUT(req, &v, sizeof(v));
++}
++
++static int
++xegfx_gt_min_sysctl(struct sysctl_oid *, void *, int, struct sysctl_req *req)
++{
++	int v = xg_i915_gt_min_mhz(0);
++	if (v < 0)
++		v = 0;
++	int err = sysctl_handle_int(nullptr, &v, 0, req);
++	if (err || !req->newptr)
++		return err;
++	int r = xg_i915_gt_min_mhz(v);
++	return r < 0 ? -r : 0;
++}
++
++SYSCTL_PROC(_debug, OID_AUTO, xegfx_gt_act, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, xegfx_gt_act_sysctl, "I",
++    "actual GPU GT clock frequency in MHz (0 = RC6 asleep)");
++SYSCTL_PROC(_debug, OID_AUTO, xegfx_gt_min, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, xegfx_gt_min_sysctl, "I",
++    "SLPC minimum GPU GT clock frequency in MHz (write MHz to raise/lower floor)");
++
+ static struct sysctl_oid *const gOids[] = {
+ 	&sysctl__debug_xegfx_stage, &sysctl__debug_xegfx_results, &sysctl__debug_xegfx_fd, &sysctl__debug_xegfx_mem, &sysctl__debug_xegfx_running,
+ 	&sysctl__debug_xegfx_progress, &sysctl__debug_xegfx_wdog, &sysctl__debug_xegfx_env, &sysctl__debug_xegfx_log,
+ 	&sysctl__debug_xegfx_hold,
+ 	&sysctl__debug_xegfx_trace,
+ 	&sysctl__debug_xegfx_spin,
++	&sysctl__debug_xegfx_gt_act,
++	&sysctl__debug_xegfx_gt_min,
+ };
+ 
+ /* Linux's struct va_format, the argument of "%pV" */
+diff --git a/xkpi/src/i915/xg_i915_exec.c b/xkpi/src/i915/xg_i915_exec.c
+index e7a5dc6..2447877 100644
+--- a/xkpi/src/i915/xg_i915_exec.c
++++ b/xkpi/src/i915/xg_i915_exec.c
+@@ -21,6 +21,7 @@
+ #include "i915_gem_gtt.h"
+ 
+ #include "gt/intel_gt_regs.h"
++#include "gt/intel_rps.h"
+ #include "xg_i915.h"
+ 
+ static struct drm_i915_private *
+@@ -331,5 +332,62 @@ xg_flip_unmap(unsigned int slot, unsigned long long surface_bytes)
+ 	if (ggtt->vm.scratch_range != NULL)
+ 		ggtt->vm.scratch_range(&ggtt->vm, xg_flip_node[slot].start, round_up(surface_bytes, I915_GTT_PAGE_SIZE));
+ 	xg_flip_flush(ggtt);
++	pci_dev_put(pdev);
+ 	return (0);
+ }
++
++/*
++ * SLPC GT clock control (ArrowWhatever 0023/0035): because WindowServer waits on plugin surface marks rather than
++ * i915 fences, i915 waitboost never fires and GuC SLPC pins the Arc 140T at RP1 (~800 MHz instead of 2350 MHz).
++ * Exposing actual / min / max MHz lets XeGfxAccel raise the floor on late frames and restore it after idle.
++ */
++int
++xg_i915_gt_act_mhz(void)
++{
++	struct pci_dev *pdev = NULL;
++	struct drm_i915_private *i915 = xg_i915_find(&pdev);
++	int mhz;
++
++	if (!i915)
++		return (-ENODEV);
++	mhz = (int)intel_rps_read_actual_frequency(&to_gt(i915)->rps);
++	pci_dev_put(pdev);
++	return (mhz);
++}
++
++int
++xg_i915_gt_min_mhz(int set_mhz)
++{
++	struct pci_dev *pdev = NULL;
++	struct drm_i915_private *i915 = xg_i915_find(&pdev);
++	struct intel_rps *rps;
++	int err, cur;
++
++	if (!i915)
++		return (-ENODEV);
++	rps = &to_gt(i915)->rps;
++	if (set_mhz > 0) {
++		err = intel_rps_set_min_frequency(rps, (u32)set_mhz);
++		if (err) {
++			pci_dev_put(pdev);
++			return (err);
++		}
++	}
++	cur = (int)intel_rps_get_min_frequency(rps);
++	pci_dev_put(pdev);
++	return (cur);
++}
++
++int
++xg_i915_gt_max_mhz(void)
++{
++	struct pci_dev *pdev = NULL;
++	struct drm_i915_private *i915 = xg_i915_find(&pdev);
++	int mhz;
++
++	if (!i915)
++		return (-ENODEV);
++	mhz = (int)intel_rps_get_max_frequency(&to_gt(i915)->rps);
++	pci_dev_put(pdev);
++	return (mhz);
++}
+-- 
+2.56.1
+
