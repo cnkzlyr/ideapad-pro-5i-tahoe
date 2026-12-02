@@ -107,6 +107,14 @@ Grafik derleme ortamını kontrol etmek ve kaynakları hazırlamak için:
 bash scripts/4-xegfx-hazirla.sh
 ```
 
+### Tek Script ile Grafik Hızlandırma (Durum Kontrolü + Eksik Ne Varsa Kurulum)
+`İndirilenler` klasörüne indirip doğrudan çalıştırabileceğin otomatik script:
+```sh
+chmod +x ~/Downloads/5-grafik-kur.sh
+bash ~/Downloads/5-grafik-kur.sh
+```
+Bu script önce sistemde nelerin kurulu olduğunu kontrol eder (`Xcode CLT`, `MacPorts`, `LLVM 20`, `Rust`, `Mesa ANV`, `XeGfx`), eksik olanları sırayla kurar (`XeGfxIntelFB.kext`'i `0x7d518086` için otomatik yamalar), ardından kurulum bittiğinde yeniden başlatıp `sudo /usr/local/bin/xegfx-aktif-et.sh` ile Metal hızlandırma + şeffaflığı açmanı sağlar.
+
 Detaylı derleme ve kurulum sırası (üst kaynak: [watchthelight-labs/WTLIntelGfx](https://github.com/watchthelight-labs/WTLIntelGfx)):
 1. `xcode-select --install` (Xcode Command Line Tools)
 2. `build/build_xegfx.sh`, `build/build_xegfxaccel.sh`, `build/build_xegfxintelfb.sh`, `build/build_xegfxagdc.sh`, `build/build_plugin.sh`, `build/build_xlate.sh`
