@@ -117,9 +117,9 @@ if [ -n "${EFI_SLICE:-}" ]; then
         *) NEW_ARGS="$NEW_ARGS $flag" ;;
       esac
     done
-    NEW_ARGS=$(printf '%s' "$NEW_ARGS" | sed -E 's/(^| )-igfxvesa( |$)/ /g; s/ +/ /g; s/^ //; s/ $//')
+    NEW_ARGS=$(printf '%s' "$NEW_ARGS" | sed -E 's/ +/ /g; s/^ //; s/ $//')
     sudo "$PB" -c "Set :NVRAM:Add:$GUID:boot-args $NEW_ARGS" "$CFG"
-    # GFX0 property for XeGfxIntelFB + disable UEFIGraphicsFB (prevents .Display_boot conflict)
+    # GFX0 property for XeGfxIntelFB (UEFIGraphicsFB must remain Enabled on this machine to boot!)
     "$PB" -c "Print :DeviceProperties:Add:PciRoot(0x0)/Pci(0x2,0x0)" "$CFG" >/dev/null 2>&1 || \
       sudo "$PB" -c "Add :DeviceProperties:Add:PciRoot(0x0)/Pci(0x2,0x0) dict" "$CFG"
     "$PB" -c "Print :DeviceProperties:Add:PciRoot(0x0)/Pci(0x2,0x0):name" "$CFG" >/dev/null 2>&1 || \
@@ -135,12 +135,12 @@ d['AAPL,boot-display'] = b'\x01\x00\x00\x00'
 d['name'] = 'display'
 d['model'] = 'Intel Arrow Lake Xe-LPG+'
 for e in c.get('Kernel', {}).get('Add', []):
-    if e.get('BundlePath') == 'UEFIGraphicsFB.kext' and e.get('Enabled'):
-        e['Enabled'] = False
-        print('✓ UEFIGraphicsFB.kext kapatildi (XeGfxIntelFB/AGDC cakismasi giderildi).')
+    if e.get('BundlePath') == 'UEFIGraphicsFB.kext' and not e.get('Enabled'):
+        e['Enabled'] = True
+        print('✓ UEFIGraphicsFB.kext yeniden acildi (acilis guvenligi icin gerekli).')
 with open(p, 'wb') as f: plistlib.dump(c, f)
 PY
-    echo "✓ SSD EFI guncellendi (boot-args, UEFIGraphicsFB kapali, GFX0 display ozelligi)."
+    echo "✓ SSD EFI guncellendi (boot-args + GFX0 display ozelligi)."
   fi
 fi
 
@@ -423,13 +423,6 @@ sudo tee /usr/local/bin/xegfx-aktif-et.sh >/dev/null <<'ACTIVATE'
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "sudo ile calistirin: sudo /usr/local/bin/xegfx-aktif-et.sh"; exit 1; }
 exec > >(tee /tmp/xegfx-aktif-et.log) 2>&1
-
-if ioreg -rc UEFIGraphicsFB 2>/dev/null | grep -q UEFIGraphicsFB; then
-  echo "HATA: Su an sistem UEFIGraphicsFB (.Display_boot) ile acilmis!"
-  echo "XeGfxIntelFB + XeGfxAGDC'nin calismasi icin once 'sudo reboot' yapmalisin."
-  echo "(config.plist icinde UEFIGraphicsFB.kext devre disi birakildi, reboot sonrasi XeGfxIntelFB devreye girecek.)"
-  exit 1
-fi
 
 echo "→ [1/6] XeGfx kext yukleniyor..."
 kmutil load -b org.watchthelight.XeGfx || true
