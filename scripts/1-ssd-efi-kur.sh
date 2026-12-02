@@ -56,6 +56,7 @@ echo "→ SSD config.plist optimize ediliyor..."
 sudo "$PB" -c "Set :Misc:Debug:Target 0" "$CFG"
 sudo "$PB" -c "Set :Misc:Debug:SysReport false" "$CFG"
 sudo "$PB" -c "Set :Misc:Boot:Timeout 3" "$CFG"
+sudo "$PB" -c "Set :Misc:Boot:LauncherOption Full" "$CFG"
 sudo "$PB" -c "Set :Misc:Security:AllowSetDefault true" "$CFG"
 
 if [ "$QUIET_BOOT" -eq 1 ]; then
