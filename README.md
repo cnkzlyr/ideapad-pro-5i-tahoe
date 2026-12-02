@@ -3,7 +3,10 @@
 Bu depo, **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)** üzerinde **macOS 26 Tahoe** kurulumu sonrasında USB'siz açılış, varsayılan boot ayarı, performans optimizasyonu, donanım kontrolleri ve **Intel Arc (`8086:7D51`)** grafik hızlandırma (`WTLIntelGfx / XeGfx`) adımlarını içerir.
 
 > [!NOTE]
-> Güvenlik amacıyla kişisel `SMBIOS` seri numaraları, `config.plist` veya OEM `DSDT.aml` dosyaları bu depoya **konulmamıştır**. Aşağıdaki scriptler doğrudan bilgisayarındaki çalışan `/Volumes/OPENCORE/EFI` üzerinden çalışır.
+> Bu depoda artık **çalışan OpenCore EFI'si** (`EFI/OC`, Wi-Fi kexti dahil), **GPU sürücülerinin hazır derlenmiş halleri** ve
+> tüm yamalar var: kurulum sonrası her şey **internet olmadan** geri kurulabilir → [`DOCS/OFFLINE-KURULUM.md`](DOCS/OFFLINE-KURULUM.md).
+> Güvenlik için `config.plist` içindeki kişisel **SMBIOS seri numaraları silinmiştir** (`MLB`, `SystemSerialNumber`,
+> `SystemUUID`, `ROM` → `REDACTED`); kendi değerlerinizi girmeden iCloud/iMessage kullanmayın.
 
 ---
 
@@ -12,13 +15,14 @@ Bu depo, **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)** üze
 | Bileşen | Donanım / PCI ID | Durum |
 | :--- | :--- | :--- |
 | **İşlemci** | Intel Core Ultra 9 285H (Arrow Lake-H) | ✅ Çalışıyor (`SSDT-PLUG-ALT` + `APIC.aml` x2APIC + `ProvideCurrentCpuInfo`) |
-| **iGPU** | Intel Arc Graphics (`8086:7D51`, Xe-LPG+) | 🟡 VESA (`UEFIGraphicsFB`) / ⚡ Metal için `WTLIntelGfx` (`XeGfx`) |
+| **iGPU** | Intel Arc Graphics (`8086:7D51`, Xe-LPG+) | ✅ Metal hızlandırma (`WTLIntelGfx` 0.0.48 + yerel yamalar), açılışta otomatik → [`DOCS/GPU-HIZLANDIRMA.md`](DOCS/GPU-HIZLANDIRMA.md). 60 Hz; 120 Hz deneysel |
 | **Wi-Fi 7** | Intel BE200 (`8086:272B`) | ✅ Çalışıyor (`Ersiter/Eric-AirportItlwm` FIX31 + `itlwm_he=1`) |
 | **Bluetooth** | Intel BT 5.4 | 🟡 `IntelBluetoothFirmware` + `IntelBTPatcher` + `BlueToolFixup` yüklü |
-| **Ses** | Arrow Lake-H Audio (`8086:7728`, `layout-id=21`) | 🟡 `SimpleHDA` + `AppleALC` yüklü (kontrol edilecek) |
+| **Ses** | Arrow Lake-H Audio (`8086:7728`) | ❌ Dahili ses yok: denetleyici SOF/DSP modunda (class `0x040100`), macOS sürücüsü yok. USB/Bluetooth ses çalışır |
 | **Batarya** | Lenovo EC | ✅ Çalışıyor (`SMCBatteryManager`) |
 | **Touchpad / Klavye** | I2C HID + PS/2 (`8086:7778-777B`, `7750-7751`) | 🔧 [`scripts/6-touchpad-duzelt.sh`](scripts/6-touchpad-duzelt.sh) (`ArrowLakeHI2C.kext` + `-vi2c-force-polling`) |
 | **NVMe SSD** | `1CC4:5414` | ✅ Çalışıyor (`SetApfsTrimTimeout=0`, `NVMeFix`) |
+| **Parlaklık** | OLED (Samsung ATNA40HQ01), DPCD AUX | ❌ Henüz yok |
 
 > 📖 **Tüm süreç, Claude'un USB EFI müdahaleleri (`APIC.aml`/`DSDT.aml`), `EXITBS:START` ve `Setup Assistant` siyah ekran çözümleri, `bcdedit` UEFI kaydı ve teknik referanslar için:** [`DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md`](DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md)
 
@@ -32,6 +36,27 @@ Bu depo, **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)** üze
 * [`scripts/6-touchpad-duzelt.sh`](scripts/6-touchpad-duzelt.sh) — Arrow Lake-H I2C kontrolcüleri (`8086:7778-777B`, `7750-7751`) için `ArrowLakeHI2C.kext` + `VoodooI2C` eşlemesi
 * [`scripts/7-durum-tamir-rapor.sh`](scripts/7-durum-tamir-rapor.sh) — Mevcut durumu analiz edip Masaüstü'ne `tahoe-rapor-once.txt` yazar, eksikleri otomatik kurar/tamirler ve reboot etmeden `tahoe-rapor-sonra.txt` üretir
 * [`scripts/coz-recovery.sh`](scripts/coz-recovery.sh) — Recovery Terminal üzerinden `Setup Assistant` siyah ekranını atlama scripti
+
+#### GPU hızlandırma (2026-12-02 eklenenler)
+* [`gpu/kur-offline.sh`](gpu/kur-offline.sh) — **İnternetsiz GPU kurulumu**: hazır kextler + Metal plugin + AuxKC + açılış servisi (`geri` ile geri alır)
+* [`scripts/xegfx-otomatik.sh`](scripts/xegfx-otomatik.sh) — Açılışta GPU'yu otomatik devreye alan LaunchDaemon'u kurar (`kaldir` ile kaldırır)
+* [`scripts/xegfx-autostart.sh`](scripts/xegfx-autostart.sh) — O servisin çalıştırdığı script (aşamalar, arming, flip, panik/döngü koruması)
+* [`scripts/xegfx-hepsi.sh`](scripts/xegfx-hepsi.sh) — Tek komutla elle devreye alma (`flip` ile zero-copy flip)
+* [`scripts/xegfx-120hz.sh`](scripts/xegfx-120hz.sh) — 120 Hz (deneysel): sürücüyü kurar, 20 sn onaylı test, onaysız kendiliğinden 60 Hz'e döner
+* [`scripts/5-xegfx-test.sh`](scripts/5-xegfx-test.sh), [`scripts/6-xegfx-arm.sh`](scripts/6-xegfx-arm.sh) — Aşama 1-7 testi ve WindowServer arming
+* [`scripts/6a-plugin-guncelle.sh`](scripts/6a-plugin-guncelle.sh), [`scripts/6b-zcflip-kur.sh`](scripts/6b-zcflip-kur.sh) — Metal plugin güncellemesi ve zero-copy flip sürücüsü kurulumu
+* Teşhis: [`xegfx-ab.sh`](scripts/xegfx-ab.sh), [`xegfx-ab2.sh`](scripts/xegfx-ab2.sh), [`xegfx-flip-teshis.sh`](scripts/xegfx-flip-teshis.sh), [`xegfx-hz-teshis.sh`](scripts/xegfx-hz-teshis.sh)
+
+### Depo yapısı
+| Klasör | İçerik |
+|---|---|
+| [`EFI/`](EFI) | Çalışan OpenCore EFI'si (`EFI/OC` + `EFI/Boot/BOOTx64.efi`). `config.plist` geçmişi git log'unda adım adım |
+| [`gpu/binaries/`](gpu/binaries) | Kurulu XeGfx / XeGfxAccel / XeGfxAGDC / XeGfxIntelFB kextleri + `GPUBundles.tar.xz` (Metal plugin, Mesa ANV) |
+| [`gpu/patches/`](gpu/patches) | WTLIntelGfx (`137618a` üzerine 6 yama) ve XeGfxIntelFB yerel yamaları |
+| [`gpu/licenses/`](gpu/licenses) | Üçüncü parti lisanslar |
+| [`system/`](system) | `/usr/local/bin` yardımcıları ve LaunchDaemon |
+| [`scripts/`](scripts) | Kurulum, ayar ve teşhis scriptleri |
+| [`DOCS/`](DOCS) | Kılavuzlar: [GPU](DOCS/GPU-HIZLANDIRMA.md), [internetsiz kurulum](DOCS/OFFLINE-KURULUM.md), [denetim raporu](DOCS/2026-12-02-denetim-raporu.md), [değişiklik geçmişi](DOCS/DEGISIKLIK-GECMISI.md), [günlük](DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md) |
 
 ---
 
@@ -56,6 +81,12 @@ Ardından yeniden başlatıp açılışta Metal GPU'yu devreye almak için:
 ```sh
 sudo /usr/local/bin/xegfx-aktif-et.sh
 ```
+
+### İnternetsiz (hazır derlenmiş) GPU kurulumu + açılışta otomatik
+```sh
+git clone https://github.com/cnkzlyr/ideapad-pro-5i-tahoe.git && cd ideapad-pro-5i-tahoe && sudo bash gpu/kur-offline.sh
+```
+Yeniden başlatın; giriş ekranında ~1 dk sonra ekran bir kez kararır (GPU devreye girer). Ayrıntı: [`DOCS/GPU-HIZLANDIRMA.md`](DOCS/GPU-HIZLANDIRMA.md).
 
 ---
 
@@ -142,3 +173,17 @@ Detaylı derleme ve kurulum sırası (üst kaynak: [watchthelight-labs/WTLIntelG
 2. `build/build_xegfx.sh`, `build/build_xegfxaccel.sh`, `build/build_xegfxintelfb.sh`, `build/build_xegfxagdc.sh`, `build/build_plugin.sh`, `build/build_xlate.sh`
 3. `userland/scripts/build_libdrm.sh`, `build_host_clc.sh`, `build_mesa.sh`
 4. `sudo tools/install.sh` (geri almak için: `sudo XEGFX_MODE=uninstall tools/install.sh`)
+
+
+### Güncel durum (2026-12-02)
+`5-grafik-kur.sh` ile derlenen yığın, bu depodaki yamalarla (`gpu/patches`) şu hale getirildi: GPU açılışta otomatik devreye
+giriyor, WindowServer GPU'da birleştiriyor, zero-copy flip çalışıyor (~25–35 kare/sn, 0 hata). Sorunların kronolojisi, 120 Hz
+çalışması ve bilinen sınırlar: [`DOCS/GPU-HIZLANDIRMA.md`](DOCS/GPU-HIZLANDIRMA.md).
+
+---
+
+## Lisanslar
+Bu depodaki scriptler kişisel kullanım içindir. `gpu/binaries` altındaki ikililer üçüncü parti projelerden derlenmiştir:
+WTLIntelGfx (BSD-2), Mesa (MIT), NVIDIA open-gpu-kernel-modules (MIT/GPL); zero-copy flip kodu
+[Mountainatic/ArrowWhatever](https://github.com/Mountainatic/ArrowWhatever)'dan türetildiği için **PolyForm Noncommercial 1.0.0**
+kapsamındadır: ticari kullanım yok. Ayrıntı: [`gpu/licenses/`](gpu/licenses). `EFI/OC/Kexts` içindeki kextler kendi projelerinin lisanslarına tabidir.
