@@ -11,13 +11,25 @@ Bu depo, **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)** üze
 
 | Bileşen | Donanım / PCI ID | Durum |
 | :--- | :--- | :--- |
-| **İşlemci** | Intel Core Ultra 9 285H (Arrow Lake-H) | ✅ Çalışıyor (`SSDT-PLUG-ALT` + `ProvideCurrentCpuInfo`) |
-| **iGPU** | Intel Arc Graphics (`8086:7D51`, Xe-LPG+) | 🟡 VESA (`UEFIGraphicsFB`, `1920x1080`) / ⚡ Metal için `WTLIntelGfx` (`XeGfx`) |
+| **İşlemci** | Intel Core Ultra 9 285H (Arrow Lake-H) | ✅ Çalışıyor (`SSDT-PLUG-ALT` + `APIC.aml` x2APIC + `ProvideCurrentCpuInfo`) |
+| **iGPU** | Intel Arc Graphics (`8086:7D51`, Xe-LPG+) | 🟡 VESA (`UEFIGraphicsFB`) / ⚡ Metal için `WTLIntelGfx` (`XeGfx`) |
 | **Wi-Fi 7** | Intel BE200 (`8086:272B`) | ✅ Çalışıyor (`Ersiter/Eric-AirportItlwm` FIX31 + `itlwm_he=1`) |
 | **Bluetooth** | Intel BT 5.4 | 🟡 `IntelBluetoothFirmware` + `IntelBTPatcher` + `BlueToolFixup` yüklü |
 | **Ses** | Arrow Lake-H Audio (`8086:7728`, `layout-id=21`) | 🟡 `SimpleHDA` + `AppleALC` yüklü (kontrol edilecek) |
 | **Batarya** | Lenovo EC | ✅ Çalışıyor (`SMCBatteryManager`) |
 | **Touchpad / Klavye** | I2C HID + PS/2 | ✅ Çalışıyor (`VoodooI2C` + `-vi2c-force-polling` + `VoodooPS2`) |
+| **NVMe SSD** | `1CC4:5414` | ✅ Çalışıyor (`SetApfsTrimTimeout=0`, `NVMeFix`) |
+
+> 📖 **Tüm süreç, Claude'un USB EFI müdahaleleri (`APIC.aml`/`DSDT.aml`), `EXITBS:START` ve `Setup Assistant` siyah ekran çözümleri, `bcdedit` UEFI kaydı ve teknik referanslar için:** [`DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md`](DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md)
+
+### Depodaki Scriptler
+* [`scripts/0-hepsi-duzelt.sh`](scripts/0-hepsi-duzelt.sh) — Sessiz açılış (`-v` kapalı), `2880x1800` (`Max`) çözünürlük, S0ix uyku koruması ve UI animasyon hızlandırması
+* [`scripts/1-ssd-efi-kur.sh`](scripts/1-ssd-efi-kur.sh) — USB'deki OpenCore'u `EFI/Microsoft`'a dokunmadan SSD EFI'ye kurar (`LauncherOption=Full`)
+* [`scripts/2-donanim-kontrol.sh`](scripts/2-donanim-kontrol.sh) — Ses, Bluetooth, Wi-Fi, CPU, pil ve kext durumunu listeler
+* [`scripts/3-performans-ayarlari.sh`](scripts/3-performans-ayarlari.sh) — `pmset sleep 0` ve VESA arayüz hafifletmeleri
+* [`scripts/4-xegfx-hazirla.sh`](scripts/4-xegfx-hazirla.sh) — `WTLIntelGfx` ön kontrol ve kaynak klonlama
+* [`scripts/5-grafik-kur.sh`](scripts/5-grafik-kur.sh) — `8086:7D51` için durum kontrollü ve kaldığı yerden devam eden tam `WTLIntelGfx / XeGfx` Metal grafik kurucusu
+* [`scripts/coz-recovery.sh`](scripts/coz-recovery.sh) — Recovery Terminal üzerinden `Setup Assistant` siyah ekranını atlama scripti
 
 ---
 
