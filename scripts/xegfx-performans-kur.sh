@@ -178,8 +178,8 @@ if [ ! -d '$WORK/.git' ]; then
   fi
 fi
 cd '$WORK'
-git fetch -q origin main || true
-git fetch -q origin '$WTL_UPSTREAM_REV' || true
+git fetch -q origin main 2>/dev/null || true
+git rev-parse --verify -q '$WTL_UPSTREAM_REV^{commit}' >/dev/null || git fetch -q origin '$WTL_UPSTREAM_REV' 2>/dev/null || true
 git reset -q --hard '$WTL_UPSTREAM_REV'
 git clean -qfdx
 for p in '$REPO'/gpu/patches/wtlintelgfx/00*.patch; do
@@ -193,17 +193,19 @@ git apply '$REPO/gpu/patches/xegfxintelfb/0002-xifb-0.10-bootvram-hwcursor-pipet
 echo "=== [2/4] Kextler ve Metal Plugin derleniyor ==="
 run_as_user "
 set -euo pipefail
+export SDKROOT=\"\$(xcrun --sdk macosx --show-sdk-path)\"
 export OGKM='$OGKM'
 export OUTROOT='$OUTROOT/kexts'
 export XEGFX_DEPS='$DEPS'
 export XEGFX_OUT='$OUTROOT'
 export RELEASE=1
 cd '$WORK'
+echo '→ Kullanılan macOS SDK:' \"\$SDKROOT\"
 echo '→ XeGfxAccel.kext (Tahoe 26) derleniyor...'
 bash build/build_xegfxaccel.sh
 echo '→ XeGfxAGDC.kext (BGRA + renk katmanları) derleniyor...'
 bash build/build_xegfxagdc.sh
-echo '→ XeGfxIntelFB.kext (0.10.1 + HW cursor + Pipe A NVRMTiming + adaptive VBL + -xe120hz) derleniyor...'
+echo '→ XeGfxIntelFB.kext (0.10.1 + 128x128 HW cursor + Pipe A NVRMTiming + adaptive VBL + -xe120hz) derleniyor...'
 sed -i '' 's/-Werror //g' build/build_xegfxintelfb.sh 2>/dev/null || true
 bash build/build_xegfxintelfb.sh
 echo '→ NVMTLDriver (Metal plugin + XGDR marks + HIGH queue priority) derleniyor...'

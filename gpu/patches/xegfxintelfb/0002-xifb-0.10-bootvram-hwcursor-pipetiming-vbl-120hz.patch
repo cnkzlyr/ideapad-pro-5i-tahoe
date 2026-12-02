@@ -1,5 +1,5 @@
 diff --git a/kexts/XeGfxIntelFB/intelfb.cpp b/kexts/XeGfxIntelFB/intelfb.cpp
-index 2bf61a2..1ae452d 100644
+index 2bf61a2..7a9812a 100644
 --- a/kexts/XeGfxIntelFB/intelfb.cpp
 +++ b/kexts/XeGfxIntelFB/intelfb.cpp
 @@ -3,6 +3,7 @@
@@ -148,7 +148,126 @@ index 2bf61a2..1ae452d 100644
  
  
  // Hardware cursor on pipe A's cursor plane. Without one IOFramebuffer draws a software cursor, every move damages a
-@@ -336,15 +443,109 @@ public:
+@@ -184,45 +291,51 @@ class XeGfxIntelFramebuffer : public IONDRVFramebuffer {
+     IOMemoryMap *fMmio = nullptr; volatile uint32_t *fR = nullptr;
+     IOBufferMemoryDescriptor *fCurMem = nullptr; IOMemoryMap *fCurMap = nullptr; uint32_t *fCurKva = nullptr;
+     uint64_t fCurPte[XIFB_CUR_DIM * XIFB_CUR_DIM * 4 / 4096] = {};
++    uint32_t fCurDim = XIFB_CUR_DIM, fCurGgtt = XIFB_CUR_GGTT, fCurMode = 0x23u;
++    unsigned fCurPages = XIFB_CUR_DIM * XIFB_CUR_DIM * 4 / 4096;
+     IOSimpleLock *fCurLock = nullptr; bool fCurReady = false, fCurDdb = false, fCurOn = false;
+     uint32_t rd(uint32_t o) { return fR[o / 4]; }
+     void wr(uint32_t o, uint32_t v) { fR[o / 4] = v; }
+     void waitFrame() { uint32_t a = rd(0x70040); for (int i = 0; i < 50 && rd(0x70040) == a; i++) IODelay(500); }
+     // our PTEs, rewritten when anything else changed them; PAT index 2 (uncached) like i915 gives scanout on MTL
+     void curPtes() {
+-        volatile uint64_t *g = (volatile uint64_t *)((volatile uint8_t *)fR + XIFB_GSM) + (XIFB_CUR_GGTT >> 12);
++        volatile uint64_t *g = (volatile uint64_t *)((volatile uint8_t *)fR + XIFB_GSM) + (fCurGgtt >> 12);
+         bool chg = false;
+-        for (unsigned i = 0; i < sizeof fCurPte / sizeof fCurPte[0]; i++) if (g[i] != fCurPte[i]) { g[i] = fCurPte[i]; chg = true; }
++        for (unsigned i = 0; i < fCurPages; i++) if (g[i] != fCurPte[i]) { g[i] = fCurPte[i]; chg = true; }
+         if (chg) { wr(0x101008, 1); (void)rd(0x101008); }
+     }
+     bool curSetup() {
+         int off = 0;
+         if (PE_parse_boot_argn("-xeintelfbnohwc", &off, sizeof off) || !fR) return false;
+-        // Accept the GOP's framebuffer wherever the firmware put it, as long as it ends below our cursor pages. The block
+-        // is PLANE_SURF (page aligned base) for PLANE_STRIDE (64 byte units, linear) times PLANE_SIZE height (field is
+-        // height - 1, bits 31:16) bytes, the same arithmetic as fbr_target_scanned() in xg_fbreloc.h. A tiled plane has
+-        // another stride unit, so it is refused rather than guessed at. The idea of not pinning the address comes from a
+-        // public fork's 0.9.5 (a laptop whose GOP sits at 0xff600000); this check is our own.
+-        // PLANE_BUF_CFG stays pinned (start 0, end 0x7ff: all 2048 DBUF blocks): curDdb() carves the cursor's 32 blocks
+-        // out of exactly that allocation and writes plane 1 back as 0x07df0000. A different split would be overwritten
+-        // blindly. That depends on the display engine's DBUF, not on a GGTT address, so it is not machine specific here.
++        // Accept the GOP's framebuffer wherever the firmware put it, picking the largest cursor size that fits
++        // above fbEnd in i915's reserved top GGTT: 256x256 @ 0xfffa0000 (64 pages), 128x128 @ 0xfffe0000 (16 pages,
++        // e.g. Lenovo IdeaPad Pro 5i 2880x1800 surf=0xfec00000 fbEnd=0xfffc7000), or 64x64 @ 0xffff0000 (4 pages).
+         const uint32_t surf = rd(XIFB_P1_SURF), pctl = rd(XIFB_P1_CTL);
+         const uint64_t fbBytes = ((uint64_t)(rd(XIFB_P1_STRIDE) & 0x7ffu) * 64u) * (((rd(XIFB_P1_SIZE) >> 16) & 0xffffu) + 1u);
+         const uint64_t fbEnd = (uint64_t)surf + ((fbBytes + 0xfffu) & ~0xfffull);
+         const bool tiled = (pctl & (7u << 10)) != 0;                       // PLANE_CTL_TILED bits 12:10, 0 is linear
+-        const bool overlap = !fbBytes || fbEnd > XIFB_CUR_GGTT;      // the block must end at or below our 64 pages (also refuses one above)
++        if (fbBytes && fbEnd <= XIFB_CUR_GGTT) {
++            fCurDim = 256u; fCurGgtt = XIFB_CUR_GGTT; fCurMode = 0x23u; fCurPages = 64u;
++        } else if (fbBytes && fbEnd <= 0xfffe0000ull) {
++            fCurDim = 128u; fCurGgtt = 0xfffe0000u; fCurMode = 0x22u; fCurPages = 16u;
++        } else if (fbBytes && fbEnd <= 0xffff0000ull) {
++            fCurDim = 64u;  fCurGgtt = 0xffff0000u; fCurMode = 0x27u; fCurPages = 4u;
++        } else {
++            fCurPages = 0;
++        }
++        const bool overlap = !fbBytes || !fCurPages;
+         if (rd(XIFB_CUR_CTL) || !surf || (surf & 0xfffu) || tiled || overlap || rd(XIFB_P1_BUF) != 0x07ff0000u) {
+             XIFBLOG("hw cursor off: display not as the GOP left it (cur %08x surf %08x end %llx buf %08x ctl %08x)", rd(XIFB_CUR_CTL),
+                     surf, (unsigned long long)fbEnd, rd(XIFB_P1_BUF), pctl);
+             return false;
+         }
+-        const size_t bytes = XIFB_CUR_DIM * XIFB_CUR_DIM * 4;
++        const size_t bytes = (size_t)fCurDim * fCurDim * 4;
+         fCurMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task, kIODirectionInOut, bytes, 0x7ffffff000ull);
+         if (!fCurMem || fCurMem->prepare() != kIOReturnSuccess) { XIFBLOG("hw cursor off: no memory"); return false; }
+         fCurMap = fCurMem->createMappingInTask(kernel_task, 0, kIOMapAnywhere | kIOMapWriteCombineCache);
+         if (!fCurMap) { XIFBLOG("hw cursor off: no mapping"); return false; }
+         fCurKva = (uint32_t *)fCurMap->getVirtualAddress();
+-        for (unsigned i = 0; i < sizeof fCurPte / sizeof fCurPte[0]; i++) {
++        for (unsigned i = 0; i < fCurPages; i++) {
+             IOByteCount len = 0; addr64_t pa = fCurMem->getPhysicalSegment((IOByteCount)i * 4096, &len, kIOMemoryMapperNone);
+             if (!pa || (pa & 0xfff)) { XIFBLOG("hw cursor off: page %u at %llx", i, (unsigned long long)pa); return false; }
+             fCurPte[i] = pa | 1 | (1ull << 53);
+@@ -230,8 +343,8 @@ class XeGfxIntelFramebuffer : public IONDRVFramebuffer {
+         bzero(fCurKva, bytes); __asm__ __volatile__("sfence" ::: "memory");
+         fCurLock = IOSimpleLockAlloc();
+         fCurReady = fCurLock != nullptr;
+-        XIFBLOG("hw cursor ready: %ux%u ARGB at GGTT %08x, firmware framebuffer %08x-%llx", XIFB_CUR_DIM, XIFB_CUR_DIM,
+-                XIFB_CUR_GGTT, surf, (unsigned long long)fbEnd);
++        XIFBLOG("hw cursor ready: %ux%u ARGB (mode 0x%x) at GGTT %08x, firmware framebuffer %08x-%llx", fCurDim, fCurDim,
++                fCurMode, fCurGgtt, surf, (unsigned long long)fbEnd);
+         return fCurReady;
+     }
+     // the GOP gave plane 1 all 2048 DBUF blocks; the cursor takes the last 32 (i915's single-pipe cursor share)
+@@ -247,8 +360,8 @@ class XeGfxIntelFramebuffer : public IONDRVFramebuffer {
+         uint32_t pos = (x < 0 ? (1u << 15) | (uint32_t)(-x & 0xfff) : (uint32_t)(x & 0xfff)) |
+                        (y < 0 ? (1u << 31) | ((uint32_t)(-y & 0xfff) << 16) : ((uint32_t)(y & 0xfff) << 16));
+         wr(XIFB_CUR_POS, pos);
+-        wr(XIFB_CUR_CTL, on ? (1u << 14) | 0x23u : 0);  // trickle feed off, 256x256 ARGB (0x27 is 64x64)
+-        wr(XIFB_CUR_BASE, XIFB_CUR_GGTT);                // arms CTL, POS, WM and BUF_CFG
++        wr(XIFB_CUR_CTL, on ? (1u << 14) | fCurMode : 0);  // trickle feed off, 256/128/64 ARGB
++        wr(XIFB_CUR_BASE, fCurGgtt);                       // arms CTL, POS, WM and BUF_CFG
+     }
+     SInt32 fCurX = 0, fCurY = 0; bool fCurVis = false, fCurImg = false;
+ public:
+@@ -258,24 +371,24 @@ public:
+     }
+     IOReturn setCursorImage(void *img) override {
+         if (!fCurReady) return IONDRVFramebuffer::setCursorImage(img);
+-        const size_t bytes = XIFB_CUR_DIM * XIFB_CUR_DIM * 4;
++        const size_t bytes = (size_t)fCurDim * fCurDim * 4;
+         uint32_t *st = (uint32_t *)IOMalloc(bytes); if (!st) return kIOReturnNoMemory;
+         bzero(st, bytes);
+         IOHardwareCursorDescriptor d; bzero(&d, sizeof d);
+         d.majorVersion = kHardwareCursorDescriptorMajorVersion; d.minorVersion = kHardwareCursorDescriptorMinorVersion;
+-        d.width = XIFB_CUR_DIM; d.height = XIFB_CUR_DIM; d.bitDepth = 32; d.supportedSpecialEncodings = kTransparentEncodedPixel;
++        d.width = fCurDim; d.height = fCurDim; d.bitDepth = 32; d.supportedSpecialEncodings = kTransparentEncodedPixel;
+         IOHardwareCursorInfo ci; bzero(&ci, sizeof ci);
+         ci.majorVersion = kHardwareCursorInfoMajorVersion; ci.minorVersion = kHardwareCursorInfoMinorVersion;
+         ci.hardwareCursorData = (UInt8 *)st;
+         bool ok = convertCursorImage(img, &d, &ci) && ci.cursorWidth && ci.cursorHeight &&
+-                  ci.cursorWidth <= XIFB_CUR_DIM && ci.cursorHeight <= XIFB_CUR_DIM;
++                  ci.cursorWidth <= fCurDim && ci.cursorHeight <= fCurDim;
+         if (ok) {
+-            // premultiplied ARGB, rows of 256 pixels
+-            for (unsigned y = 0; y < XIFB_CUR_DIM; y++)
+-                for (unsigned x = 0; x < XIFB_CUR_DIM; x++) {
++            // premultiplied ARGB, rows of fCurDim pixels
++            for (unsigned y = 0; y < fCurDim; y++)
++                for (unsigned x = 0; x < fCurDim; x++) {
+                     uint32_t p = (y < ci.cursorHeight && x < ci.cursorWidth) ? st[y * ci.cursorWidth + x] : 0, a = p >> 24;
+                     uint32_t r = (((p >> 16) & 255) * a + 127) / 255, g = (((p >> 8) & 255) * a + 127) / 255, b = ((p & 255) * a + 127) / 255;
+-                    fCurKva[y * XIFB_CUR_DIM + x] = (a << 24) | (r << 16) | (g << 8) | b;
++                    fCurKva[y * fCurDim + x] = (a << 24) | (r << 16) | (g << 8) | b;
+                 }
+             __asm__ __volatile__("sfence" ::: "memory");
+         }
+@@ -336,15 +449,109 @@ public:
                          XIFBLOG("EDID %d B, maker %02x%02x product %02x%02x, %ux%u mm", fEdidLen, fEdid[8], fEdid[9], fEdid[11],
                                  fEdid[10], fEdid[21] * 10, fEdid[22] * 10);
                      else { fEdidLen = 0; XIFBLOG("EDID: AUX A read failed, the display stays unnamed"); }

@@ -73,14 +73,18 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
 
 ## 3. Deneme Günlüğü
 
-### Deneme #1 — 2026-12-02 (Antigravity)
+### Deneme #1 — 2026-12-02 (İlk Canlı Donanım Teşhisi — `tam-teshis-20261202-175708.txt`)
+* **Ölçülen Gerçek Donanım Durumu (kurulum öncesi):**
+  * **Pencere sürükleme FPS:** **`12.7 kare/sn`** (`6.912s` içinde yalnızca 88 kare! WindowServer CPU `%70–77`).
+  * **Donanım İmleci:** **KAPALI!** (`CUR_CTL_A = 0x00000000`, `hw cursor off: display not as the GOP left it (cur 00000000 surf fec00000 buf 07ff0000)`).
+  * **Kritik Yeni Keşif (`0xFEC00000` GGTT çakışması):** GOP framebuffer'ı `0xFEC00000` + `20,736,000 B (0x13C7000)` = **`0xFFFC7000`** adresinde bitiyor! Üst kaynak `XeGfxIntelFB 0.10`'daki `256×256` imleç `0xFFFA0000`'da başladığı için **üst kaynak 0.10 bile bu laptopta çakışma görüp donanım imlecini kapatacaktı!**
+  * **`NVRMTiming`:** `XeGfxIntelFramebuffer` üzerinde **HİÇ YOKTU** (AGDC yanlış `2560×1600 @ 165 Hz` Legion zamanlamasını kullanıyordu).
+  * **AGDC K5:** `fbcapex_asked = 65814` (CoreDisplay tip 1/2/4/8/16 sormuş), `fbcapex_served = 0` (hiçbiri yanıtlanmamış!).
+  * **GPU Saat Sınırları:** `RPn = 800 MHz`, `RP1 = 800 MHz`, `RP0 = 2350 MHz` — sürükleme sırasında 12 örneğin 10'u `0 MHz`, yalnızca 2'si `950/1400 MHz`.
+  * **Derleme sonucu:** `XeGfxAccel.kext` (0009+0010) ve `XeGfxAGDC.kext` (0008) **sıfır hatayla derlendi**; `XeGfxIntelFB` `SDKROOT` değişkeni verilmediği için `MacOSX15.5.sdk` arayıp durdu (sisteme henüz hiçbir dosya yazılmadı).
+
+### Deneme #2 — 2026-12-02 (SDKROOT Düzeltmesi + Lenovo `0xFEC00000` için `128×128 @ 0xFFFE0000` Donanım İmleci)
 * **Yapılan:**
-  * `gpu/patches/wtlintelgfx/0008`–`0011` ve `gpu/patches/xegfxintelfb/0002` yazıldı ve temiz `WTLIntelGfx 137618a` üzerinde `git apply` ile sıfır çakışma doğrulandı.
-  * [`scripts/xegfx-tam-teshis.sh`](../scripts/xegfx-tam-teshis.sh) (salt-okunur tam teşhis) ve [`scripts/xegfx-performans-kur.sh`](../scripts/xegfx-performans-kur.sh) (tek komut derle + yedekle + AuxKC doğrula + kur + test + geri al) eklendi.
-  * [`scripts/xegfx-autostart.sh`](../scripts/xegfx-autostart.sh) yeni sysctl'leri açılışta otomatik uygulayacak şekilde güncellendi.
-* **Durum:** Gerçek Lenovo IdeaPad Pro 5i donanımında derleme ve ölçüm bekliyor.
-* **Sonraki adım (kullanıcı tarafında):**
-  1. Önce mevcut durumun tam verisini almak için: `sudo bash scripts/xegfx-tam-teshis.sh`
-  2. Yeni performans paketini derleyip güvenli kurmak için: `sudo bash scripts/xegfx-performans-kur.sh` → yeniden başlat
-  3. Yeniden başlatma sonrası ölçüm için: `sudo bash scripts/xegfx-performans-kur.sh test` ve `sudo bash scripts/xegfx-tam-teshis.sh`
-  4. Sonuçlarda hâlâ darboğaz kalırsa `debug.nvaccel_iop_xe_stats` (`mark_us`, `flip_us`, `latch_us`, `dt_us`) değerlerine göre **Deneme #2**'de (Tile4 / Page-off CCS / numaralı işaretler — ArrowWhatever 0024/0026/0036/0037) doğrudan kalan darboğaza nokta atışı yama geliştirilecek.
+  * [`gpu/patches/xegfxintelfb/0002-xifb-0.10-bootvram-hwcursor-pipetiming-vbl-120hz.patch`](../gpu/patches/xegfxintelfb/0002-xifb-0.10-bootvram-hwcursor-pipetiming-vbl-120hz.patch): `curSetup()` dinamik hale getirildi — `fbEnd > 0xFFFA0000` ise (`0xFFFC7000 <= 0xFFFE0000`) otomatik olarak **128×128 ARGB (`MCURSOR_MODE_128_ARGB_AX = 0x22`, 16 sayfa)** donanım imlecini `0xFFFE0000` adresine yerleştirir (GOP framebuffer'ın üstünde +100 KB, GGTT tepesinin altında +64 KB güvenlik boşluğu!).
+  * [`scripts/xegfx-performans-kur.sh`](../scripts/xegfx-performans-kur.sh): `export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"` eklendi, zararsız `git fetch 137618a` uyarısı susturuldu.
+* **Durum:** Derleme, kurulum, yeniden başlatma ve `test` + `tam-teshis` ölçümleri bekleniyor.
