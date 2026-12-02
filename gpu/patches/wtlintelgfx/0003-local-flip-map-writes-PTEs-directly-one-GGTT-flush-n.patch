@@ -1,0 +1,68 @@
+From 76260dada901e6648195a0f85336043ca44f67e9 Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Wed, 2 Dec 2026 03:35:41 -0800
+Subject: [PATCH 3/6] local: flip map writes PTEs directly + one GGTT flush (no
+ per-page GuC TLB invalidation)
+
+---
+ xkpi/src/i915/xg_i915_exec.c | 24 +++++++++++++++++++-----
+ 1 file changed, 19 insertions(+), 5 deletions(-)
+
+diff --git a/xkpi/src/i915/xg_i915_exec.c b/xkpi/src/i915/xg_i915_exec.c
+index fe1b2ca..e7a5dc6 100644
+--- a/xkpi/src/i915/xg_i915_exec.c
++++ b/xkpi/src/i915/xg_i915_exec.c
+@@ -20,6 +20,7 @@
+ #include "gt/intel_gtt.h"
+ #include "i915_gem_gtt.h"
+ 
++#include "gt/intel_gt_regs.h"
+ #include "xg_i915.h"
+ 
+ static struct drm_i915_private *
+@@ -275,6 +276,17 @@ xg_flip_init(unsigned long long surface_bytes, unsigned int slots, unsigned long
+ 	return (0);
+ }
+ 
++/* Flip slots are read only by the display engine, never through the GT's TLBs. ggtt->invalidate on a GuC platform
++ * also sends a GuC TLB invalidation and sleeps for its reply, and insert_page does that once PER PAGE (5063 pages for
++ * a 2880x1800 frame): WindowServer blocked behind it for most of every second. Write the PTEs directly and flush the
++ * GGTT write-combine buffer once (gen8_ggtt_invalidate's write), which is all the display needs. */
++static void
++xg_flip_flush(struct i915_ggtt *ggtt)
++{
++	wmb();
++	intel_uncore_write_fw(ggtt->vm.gt->uncore, GFX_FLSH_CNTL_GEN6, GFX_FLSH_CNTL_EN);
++}
++
+ /* point a slot's PTEs at these 4 KiB physical pages, then one TLB invalidate for the slot */
+ int
+ xg_flip_map(unsigned int slot, unsigned long long surface_bytes, const unsigned long long *phys,
+@@ -294,10 +306,12 @@ xg_flip_map(unsigned int slot, unsigned long long surface_bytes, const unsigned
+ 		return (-EINVAL);
+ 	ggtt = to_gt(i915)->ggtt;
+ 	pat = i915_gem_get_pat_index(i915, I915_CACHE_NONE);	/* system memory, scanned by the display */
+-	for (i = 0; i < need; i++)
+-		ggtt->vm.insert_page(&ggtt->vm, (dma_addr_t)(phys[i] & ~0xfffULL),
+-		    xg_flip_node[slot].start + ((u64)i << 12), pat, 0);
+-	ggtt->invalidate(ggtt);
++	{
++		gen8_pte_t __iomem *pte = (gen8_pte_t __iomem *)ggtt->gsm + (xg_flip_node[slot].start >> 12);
++		for (i = 0; i < need; i++)
++			writeq(ggtt->vm.pte_encode((dma_addr_t)(phys[i] & ~0xfffULL), pat, 0), &pte[i]);
++	}
++	xg_flip_flush(ggtt);
+ 	return (0);
+ }
+ 
+@@ -316,6 +330,6 @@ xg_flip_unmap(unsigned int slot, unsigned long long surface_bytes)
+ 	ggtt = to_gt(i915)->ggtt;
+ 	if (ggtt->vm.scratch_range != NULL)
+ 		ggtt->vm.scratch_range(&ggtt->vm, xg_flip_node[slot].start, round_up(surface_bytes, I915_GTT_PAGE_SIZE));
+-	ggtt->invalidate(ggtt);
++	xg_flip_flush(ggtt);
+ 	return (0);
+ }
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,79 @@
+From 163c1e123ef17fa4c53acff370f2af19acc7ab31 Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Wed, 2 Dec 2026 03:43:42 -0800
+Subject: [PATCH 4/6] local: debug.nvaccel_iop_zc_nowait (no latch spin in the
+ transaction)
+
+---
+ kexts/XeGfxAccel/accel/nvrm-accel.cpp | 27 ++++++++++++++++++++++++++-
+ 1 file changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/kexts/XeGfxAccel/accel/nvrm-accel.cpp b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+index 5bae553..37e8e17 100644
+--- a/kexts/XeGfxAccel/accel/nvrm-accel.cpp
++++ b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+@@ -1543,6 +1543,11 @@ struct NVZcHeld { IOSurface *s; IOMemoryDescriptor *md; unsigned slot; };
+ static NVZcHeld gZcHeld[4];
+ static unsigned gZcHeldN;
+ static SInt64 gCntZcFlip, gCntZcFallback, gCntZcLatchMiss, gCntZcRestore, gCntZcFail;
++// local: 1 = do not spin for the plane to latch inside the transaction (that wait cost every other vblank: ~30 fps cap).
++// Frames still held are released at the next flip once their slot is neither live nor pending.
++static int gZcNoWait;
++SYSCTL_INT(_debug, OID_AUTO, nvaccel_iop_zc_nowait, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &gZcNoWait, 0,
++           "1 = a zero-copy flip returns without waiting for the plane to latch (released on a later flip)");
+ SYSCTL_INT(_debug, OID_AUTO, nvaccel_iop_zcflip, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &gIopZc, 0,
+            "1 = flip Intel panel frames through GGTT slots instead of copying them (boot-arg xezcflip=1); 0 goes back to the copy");
+ SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_zc_flips, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, &gCntZcFlip, "Intel panel frames flipped without a copy");
+@@ -1557,6 +1562,7 @@ static void nvXeZcSysctls(void)
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_zcflip);     sysctl_register_oid(&sysctl__debug_nvaccel_iop_zc_flips);
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_zc_fallback); sysctl_register_oid(&sysctl__debug_nvaccel_iop_zc_latch_miss);
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_zc_restore); sysctl_register_oid(&sysctl__debug_nvaccel_iop_zc_fail);
++    sysctl_register_oid(&sysctl__debug_nvaccel_iop_zc_nowait);
+ }
+ static IOReturn nvXeZcCall(const char *fn, void *p1, void *p2, void *p3, void *p4)
+ {
+@@ -1587,6 +1593,18 @@ static void nvXeZcReleaseOthers(unsigned keepSlot)
+     }
+     gZcHeldN = n;
+ }
++static void nvXeZcReleaseExcept(unsigned keepA, unsigned keepB)
++{
++    unsigned n = 0;
++    for (unsigned i = 0; i < gZcHeldN; i++) {
++        NVZcHeld &h = gZcHeld[i];
++        if (h.slot == keepA || h.slot == keepB) { gZcHeld[n++] = h; continue; }
++        if (h.slot < 8) nvXeZcCall("xgFlipUnmap", (void *)(uintptr_t)h.slot, (void *)(uintptr_t)gZcBytes, nullptr, nullptr);
++        if (h.md) h.md->complete();
++        if (h.s) ((OSObject *)h.s)->release();
++    }
++    gZcHeldN = n;
++}
+ // back to the boot scanout before a copied frame is written there
+ static void nvXeZcRestore(volatile uint32_t *r, int p)
+ {
+@@ -1616,6 +1634,12 @@ static bool nvAccelXeZcFlip(IOPCIDevice *pci, IOSurface *s, unsigned h, unsigned
+             gZcSlots = n; gZcBytes = bytes;
+             ALOG("iop: zero-copy flip: %u GGTT slots x %llu bytes (first 0x%llx)", n, bytes, gZcGgtt[0]);
+         }
++        if (gZcNoWait && gZcHeldN) {   // drop frames the plane can no longer show: neither live now nor the pending one
++            const uint32_t now = r[live / 4] & ~0xfffu;
++            unsigned liveSlot = ~0u;
++            for (unsigned i = 0; i < gZcSlots; i++) if (((uint32_t)gZcGgtt[i] & ~0xfffu) == now) liveSlot = i;
++            nvXeZcReleaseExcept(liveSlot, gZcLive);
++        }
+         if (bytes > gZcBytes || gZcHeldN >= 4) break;
+         unsigned slot = ~0u;
+         for (unsigned i = 0; i < gZcSlots && slot == ~0u; i++) {
+@@ -1646,7 +1670,8 @@ static bool nvAccelXeZcFlip(IOPCIDevice *pci, IOSurface *s, unsigned h, unsigned
+         const uint32_t want = (uint32_t)gZcGgtt[slot];
+         r[surf / 4] = (want & ~0xfffu) | (r[surf / 4] & 0xfffu);
+         gZcLive = slot;
+-        if (nvXeZcLatched(r, live, want)) nvXeZcReleaseOthers(slot);
++        if (gZcNoWait) { /* released at a later flip */ }
++        else if (nvXeZcLatched(r, live, want)) nvXeZcReleaseOthers(slot);
+         else OSAddAtomic64(1, &gCntZcLatchMiss);   // the older frames stay held until a later flip latches
+         OSAddAtomic64(1, &gCntZcFlip);
+         ok = true;
+-- 
+2.50.1 (Apple Git-155)
+
