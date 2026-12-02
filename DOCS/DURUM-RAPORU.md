@@ -138,4 +138,8 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
     2. `/tmp/nvmtl-passtime-request` ile `NVMTLDriver` içindeki donanım GPU zaman damgası (`VkQueryPool`) profilini açar ve her render pass'ın `(W×H, VkFormat)` başına gerçek `gpu_us` süresini döker.
     3. Canlı sürükleme sırasında `latch=1` ve `latch=0` A/B karşılaştırması yapar (sonra `latch=1`'i geri yükler).
     4. 1 saniyelik `sample WindowServer` ile WindowServer'ın en sıcak CPU fonksiyonlarını listeler.
-* **Durum:** Profil çıktısı bekleniyor — bu 12 saniyelik çıktı tek seferde 90–120 FPS kilidini açacak kesin hedefi verecek.
+* **Canlı Profil Sonucu (`profil-20261202-192711.txt`) — BÜYÜK KEŞİF:**
+  * `latch=1`: **21.0 FPS**, `WS CPU = %92.3–99.1`, `mark_us = 13.5 ms`, `latch_us = 0.51 ms`
+  * `latch=0`: **23.3 FPS**, `WS CPU = %88.0–102.3`, `mark_us = 4.69 ms`, `latch_us = 0 ms`
+  * **KESİN TESPİT:** Darboğaz artık vblank latch veya display flip değil! **`WindowServer` tek çekirdekte `%98–102` CPU'ya çakılıyor** (kare başına ~40 ms CPU!). `sample` sürükleme bittikten sonra alındığı için boş çıktı; [`scripts/xegfx-profil.sh`](../scripts/xegfx-profil.sh) tam sürükleme anında (`%99` CPU sırasında) 3 sn `sample` alacak ve `log show --info --debug` ile `NVMTL` loglarını okuyacak şekilde güncellendi.
+* **Durum:** Sürükleme anındaki `WindowServer` stack sample çıktısı bekleniyor — hangi fonksiyonun %99 CPU yediği doğrudan satır bazında görünecek.
