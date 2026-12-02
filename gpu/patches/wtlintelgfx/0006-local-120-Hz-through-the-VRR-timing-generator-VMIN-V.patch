@@ -1,0 +1,62 @@
+From 62e3658f03c3ef3d486982c19d66acd8b5542c22 Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Wed, 2 Dec 2026 04:19:11 -0800
+Subject: [PATCH 6/6] local: 120 Hz through the VRR timing generator
+ (VMIN/VMAX/FLIPLINE, guardband, push)
+
+---
+ kexts/XeGfxAccel/accel/nvrm-accel.cpp | 24 ++++++++++++++++++++++--
+ 1 file changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/kexts/XeGfxAccel/accel/nvrm-accel.cpp b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+index f3bcfef..30fcf9d 100644
+--- a/kexts/XeGfxAccel/accel/nvrm-accel.cpp
++++ b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+@@ -1414,7 +1414,7 @@ SYSCTL_PROC(_debug, OID_AUTO, nvaccel_mmio_win, CTLTYPE_OPAQUE | CTLFLAG_RD | CT
+ // 120 Hz timing with the vertical total doubled (3840 = 2 x 1920 lines, 60 Hz). Writing a vertical total back during
+ // the vblank changes the refresh without a modeset: pixel clock, link and active area stay. 0 restores the GOP values.
+ static int gXeVtotal, gXeVtotalPipe = -1;
+-static uint32_t gXeVtOrig[3];
++static uint32_t gXeVtOrig[3], gXeVrrOrig[5];   // VRR_CTL, VMAX, VMIN, FLIPLINE, PUSH
+ static int nvaccel_xe_vtotal_sysctl SYSCTL_HANDLER_ARGS
+ {
+     int v = gXeVtotal;
+@@ -1428,7 +1428,16 @@ static int nvaccel_xe_vtotal_sysctl SYSCTL_HANDLER_ARGS
+     if (p < 0) for (int i = 0; i < 4 && p < 0; i++) if (r[(0x70008 + i * 0x1000) / 4] & 0x80000000u) p = i;
+     if (p < 0) return ENODEV;
+     const uint32_t T = 0x60000 + p * 0x1000;   // TRANS_VTOTAL +0xc, TRANS_VBLANK +0x10, TRANS_VSYNC +0x14
+-    if (gXeVtotalPipe < 0) { gXeVtOrig[0] = r[(T + 0xc) / 4]; gXeVtOrig[1] = r[(T + 0x10) / 4]; gXeVtOrig[2] = r[(T + 0x14) / 4]; gXeVtotalPipe = p; }
++    if (gXeVtotalPipe < 0) {
++        gXeVtOrig[0] = r[(T + 0xc) / 4]; gXeVtOrig[1] = r[(T + 0x10) / 4]; gXeVtOrig[2] = r[(T + 0x14) / 4];
++        gXeVrrOrig[0] = r[(T + 0x420) / 4]; gXeVrrOrig[1] = r[(T + 0x424) / 4]; gXeVrrOrig[2] = r[(T + 0x434) / 4];
++        gXeVrrOrig[3] = r[(T + 0x438) / 4]; gXeVrrOrig[4] = r[(T + 0xa70) / 4];
++        gXeVtotalPipe = p;
++        ALOG("panel: GOP VRR_CTL 0x%08x VMAX %u VMIN %u FLIPLINE %u PUSH 0x%08x", gXeVrrOrig[0], gXeVrrOrig[1], gXeVrrOrig[2], gXeVrrOrig[3], gXeVrrOrig[4]);
++    }
++    // display 14 (MTL/ARL): the GOP drives the panel from the VRR timing generator (VRR_CTL bit 31) with
++    // VMIN = VMAX = FLIPLINE = vtotal - 1; the frame length comes from those, TRANS_VTOTAL alone does not change it.
++    const bool vrr = (gXeVrrOrig[0] & 0x80000000u) != 0;
+     const uint32_t va = (gXeVtOrig[0] & 0xffff) + 1, vt0 = (gXeVtOrig[0] >> 16) + 1;
+     const uint32_t vss0 = (gXeVtOrig[2] & 0xffff) + 1, vse0 = (gXeVtOrig[2] >> 16) + 1;
+     uint32_t nvt = 0, nvb = 0, nvs = 0;
+@@ -1453,6 +1462,17 @@ static int nvaccel_xe_vtotal_sysctl SYSCTL_HANDLER_ARGS
+         IODelay(5);
+     }
+     r[(T + 0xc) / 4] = nvt; r[(T + 0x10) / 4] = nvb; r[(T + 0x14) / 4] = nvs;
++    if (vrr) {
++        if (v) {   // guardband first (it must fit the shorter vblank), then the frame length
++            const uint32_t gb = (uint32_t)v - va;
++            r[(T + 0x420) / 4] = (gXeVrrOrig[0] & ~0xffffu) | (gb & 0xffffu);
++            r[(T + 0x424) / 4] = (uint32_t)v - 1; r[(T + 0x434) / 4] = (uint32_t)v - 1; r[(T + 0x438) / 4] = (uint32_t)v - 1;
++        } else {   // frame length back first, then the GOP guardband
++            r[(T + 0x424) / 4] = gXeVrrOrig[1]; r[(T + 0x434) / 4] = gXeVrrOrig[2]; r[(T + 0x438) / 4] = gXeVrrOrig[3];
++            r[(T + 0x420) / 4] = gXeVrrOrig[0];
++        }
++        if (gXeVrrOrig[4] & 0x80000000u) r[(T + 0xa70) / 4] = gXeVrrOrig[4] | 0x40000000u;   // TRANS_PUSH: send
++    }
+     gXeVtotal = v;
+     ALOG("panel: pipe %c vertical total %u -> %u lines (%s)", 'A' + p, vt0, v ? (unsigned)v : vt0, v ? "set" : "GOP value restored");
+     return 0;
+-- 
+2.50.1 (Apple Git-155)
+

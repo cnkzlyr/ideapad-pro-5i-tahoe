@@ -1,0 +1,82 @@
+From f7ebccdf9c8801dca52b8a0dbcf0a9e08fa01cf5 Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Wed, 2 Dec 2026 04:04:47 -0800
+Subject: [PATCH 5/6] local: debug.nvaccel_xe_vtotal (panel refresh by vertical
+ total, 1920 = 120 Hz)
+
+---
+ kexts/XeGfxAccel/accel/nvrm-accel.cpp | 51 ++++++++++++++++++++++++++-
+ 1 file changed, 50 insertions(+), 1 deletion(-)
+
+diff --git a/kexts/XeGfxAccel/accel/nvrm-accel.cpp b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+index 37e8e17..f3bcfef 100644
+--- a/kexts/XeGfxAccel/accel/nvrm-accel.cpp
++++ b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+@@ -1410,6 +1410,55 @@ static int nvaccel_mmio_win_sysctl SYSCTL_HANDLER_ARGS
+     return SYSCTL_OUT(req, v, sizeof v);
+ }
+ SYSCTL_PROC(_debug, OID_AUTO, nvaccel_mmio_win, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, nvaccel_mmio_win_sysctl, "S", "64 registers from mmio_addr");
++// local: panel refresh by vertical total. The ATNA40HQ01 (VRR, DPCD MSA_TIMING_PAR_IGNORED) is left by the GOP on its
++// 120 Hz timing with the vertical total doubled (3840 = 2 x 1920 lines, 60 Hz). Writing a vertical total back during
++// the vblank changes the refresh without a modeset: pixel clock, link and active area stay. 0 restores the GOP values.
++static int gXeVtotal, gXeVtotalPipe = -1;
++static uint32_t gXeVtOrig[3];
++static int nvaccel_xe_vtotal_sysctl SYSCTL_HANDLER_ARGS
++{
++    int v = gXeVtotal;
++    int err = sysctl_handle_int(oidp, &v, 0, req);
++    if (err || req->newptr == 0) return err;
++    if (!gXeMmio && NVAccel::gAccel && NVAccel::gAccel->fPCI)
++        gXeMmio = NVAccel::gAccel->fPCI->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0, kIOMapInhibitCache);
++    if (!gXeMmio || gXeMmio->getLength() < 0x80000) return ENXIO;
++    volatile uint32_t *r = (volatile uint32_t *)gXeMmio->getVirtualAddress();
++    int p = gXeVtotalPipe;
++    if (p < 0) for (int i = 0; i < 4 && p < 0; i++) if (r[(0x70008 + i * 0x1000) / 4] & 0x80000000u) p = i;
++    if (p < 0) return ENODEV;
++    const uint32_t T = 0x60000 + p * 0x1000;   // TRANS_VTOTAL +0xc, TRANS_VBLANK +0x10, TRANS_VSYNC +0x14
++    if (gXeVtotalPipe < 0) { gXeVtOrig[0] = r[(T + 0xc) / 4]; gXeVtOrig[1] = r[(T + 0x10) / 4]; gXeVtOrig[2] = r[(T + 0x14) / 4]; gXeVtotalPipe = p; }
++    const uint32_t va = (gXeVtOrig[0] & 0xffff) + 1, vt0 = (gXeVtOrig[0] >> 16) + 1;
++    const uint32_t vss0 = (gXeVtOrig[2] & 0xffff) + 1, vse0 = (gXeVtOrig[2] >> 16) + 1;
++    uint32_t nvt = 0, nvb = 0, nvs = 0;
++    if (v == 0) { nvt = gXeVtOrig[0]; nvb = gXeVtOrig[1]; nvs = gXeVtOrig[2]; }
++    else {
++        if (v < (int)va + 40 || v > 8192 || vse0 > vt0 || vss0 > vse0) return EINVAL;
++        const uint32_t back = vt0 - vse0, width = vse0 - vss0;       // keep back porch and sync width, shrink front porch
++        const uint32_t vse = (uint32_t)v - back, vss = vse - width;
++        if (vss <= va) return EINVAL;
++        nvt = (((uint32_t)v - 1) << 16) | (va - 1);
++        nvb = (((uint32_t)v - 1) << 16) | (gXeVtOrig[1] & 0xffff);
++        nvs = ((vse - 1) << 16) | (vss - 1);
++    }
++    // write inside the vblank, just after the active area, so no frame runs past the new total
++    volatile uint32_t *dsl = &r[(0x70000 + p * 0x1000) / 4];
++    const uint64_t t0 = mach_absolute_time();
++    for (;;) {
++        const unsigned line = *dsl & 0xfffff;
++        if (line >= va && line < va + 20) break;
++        uint64_t ns; absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
++        if (ns > 100000000ull) return ETIMEDOUT;
++        IODelay(5);
++    }
++    r[(T + 0xc) / 4] = nvt; r[(T + 0x10) / 4] = nvb; r[(T + 0x14) / 4] = nvs;
++    gXeVtotal = v;
++    ALOG("panel: pipe %c vertical total %u -> %u lines (%s)", 'A' + p, vt0, v ? (unsigned)v : vt0, v ? "set" : "GOP value restored");
++    return 0;
++}
++SYSCTL_PROC(_debug, OID_AUTO, nvaccel_xe_vtotal, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, 0, 0, nvaccel_xe_vtotal_sysctl, "I",
++            "panel vertical total in lines (1920 = 120 Hz on the 2880x1800 OLED); 0 = the firmware's value");
+ // I-119: the GOP maps the scanout buffer in the GGTT with PAT 0 (write-back); the display engine reads memory around
+ // that cache, so lines our copy keeps rewriting (around a moving cursor) reach the panel late. Writing 0-3 here moves
+ // the scanout's PTEs to that PAT index (1 = write-through, as i915 maps scanout); reading gives the first PTE's index.
+@@ -1493,7 +1542,7 @@ static void nvXeVblSysctls(void)
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_copy_us_max); sysctl_register_oid(&sysctl__debug_nvaccel_iop_vbl_wait_us);
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_vbl_pipe);  sysctl_register_oid(&sysctl__debug_nvaccel_iop_vbl_hit);
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_vbl_miss);
+-    sysctl_register_oid(&sysctl__debug_nvaccel_mmio_addr);     sysctl_register_oid(&sysctl__debug_nvaccel_mmio_win); sysctl_register_oid(&sysctl__debug_nvaccel_fb_pat); sysctl_register_oid(&sysctl__debug_nvaccel_dpcd_addr); sysctl_register_oid(&sysctl__debug_nvaccel_dpcd);
++    sysctl_register_oid(&sysctl__debug_nvaccel_mmio_addr); sysctl_register_oid(&sysctl__debug_nvaccel_xe_vtotal);     sysctl_register_oid(&sysctl__debug_nvaccel_mmio_win); sysctl_register_oid(&sysctl__debug_nvaccel_fb_pat); sysctl_register_oid(&sysctl__debug_nvaccel_dpcd_addr); sysctl_register_oid(&sysctl__debug_nvaccel_dpcd);
+ }
+ static uint64_t nvXeUs(uint64_t t0) { uint64_t ns; absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns); return ns / 1000; }
+ // Waits (at most 25 ms) until the transcoder showing an h-line mode is in vblank. Read-only: TRANSCONF, TRANS_VTOTAL
+-- 
+2.50.1 (Apple Git-155)
+
