@@ -61,8 +61,19 @@ HAS_SPIRV=0; [ -f "$SPIRVLLVM/lib/pkgconfig/LLVMSPIRVLib.pc" ] && HAS_SPIRV=1 ||
 HAS_RUST=0; [ -x "$HOME/.cargo/bin/cargo" ] && HAS_RUST=1 || true
 HAS_ANV=0; [ -f "$X/prefix/lib/libvulkan_intel.dylib" ] && [ -f "$X/prefix/lib/libdrm.2.dylib" ] && HAS_ANV=1 || true
 HAS_PLUG=0; [ -x "$OUTROOT/plugin/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver" ] && [ -f "$OUTROOT/xlate/libnvmtl_translate.dylib" ] && HAS_PLUG=1 || true
-HAS_KEXTS=0; [ -d "$OUTROOT/kexts/XeGfxAccel/26/XeGfxAccel.kext" ] && [ -d "$OUTROOT/kexts/XeGfxAGDC/XeGfxAGDC.kext" ] && [ -d "$WTL/out/XeGfx.kext" ] && HAS_KEXTS=1 || true
-HAS_INST=0; [ -d "/Library/Extensions/XeGfx.kext" ] && [ -d "/Library/Extensions/XeGfxAccel.kext" ] && [ -d "/Library/Extensions/XeGfxAGDC.kext" ] && [ -d "/Library/Extensions/XeGfxIntelFB.kext" ] && [ -d "/Library/GPUBundles/NVMTLDriver.bundle" ] && [ -f "/Library/GPUBundles/nvmtl/libvulkan_intel.dylib" ] && HAS_INST=1 || true
+HAS_KEXTS=0
+if [ -d "$OUTROOT/kexts/XeGfxAccel/26/XeGfxAccel.kext" ] && [ -d "$OUTROOT/kexts/XeGfxAGDC/XeGfxAGDC.kext" ] && [ -d "$WTL/out/XeGfx.kext" ] \
+   && strings "$OUTROOT/kexts/XeGfxAGDC/XeGfxAGDC.kext/Contents/MacOS/XeGfxAGDC" 2>/dev/null | grep 'XeGfxIntelFramebuffer' >/dev/null 2>&1; then
+  HAS_KEXTS=1
+fi
+HAS_INST=0
+if [ -d "/Library/Extensions/XeGfx.kext" ] && [ -d "/Library/Extensions/XeGfxAccel.kext" ] \
+   && [ -d "/Library/Extensions/XeGfxAGDC.kext" ] && [ -d "/Library/Extensions/XeGfxIntelFB.kext" ] \
+   && [ -d "/Library/GPUBundles/NVMTLDriver.bundle" ] && [ -f "/Library/GPUBundles/nvmtl/libvulkan_intel.dylib" ] \
+   && strings "/Library/Extensions/XeGfxIntelFB.kext/Contents/MacOS/XeGfxIntelFB" 2>/dev/null | grep 'boot vram: console' >/dev/null 2>&1 \
+   && strings "/Library/Extensions/XeGfxAGDC.kext/Contents/MacOS/XeGfxAGDC" 2>/dev/null | grep 'XeGfxIntelFramebuffer' >/dev/null 2>&1; then
+  HAS_INST=1
+fi
 HAS_ACT=0; [ -x "/usr/local/bin/xegfx-aktif-et.sh" ] && [ -x "/usr/local/bin/xegfx-kaldir.sh" ] && HAS_ACT=1 || true
 
 status_line "$HAS_GPU"   "Intel Arc iGPU (8086:7D51)"
@@ -227,17 +238,35 @@ if [ ! -d "$WTL/out/XeGfx.kext" ]; then
   rm -f "/tmp/XeGfx-$WTL_TAG.zip"
 fi
 
-# Prebuilt XeGfxIntelFB 0.10 + patch Info.plist for 0x7d518086
-XIFB_DIR="$SRC/XeGfxIntelFB-pkg"
-if [ ! -d "$XIFB_DIR/pkg-xeintelfb-0.10/XeGfxIntelFB.kext" ]; then
-  rm -rf "$XIFB_DIR"; mkdir -p "$XIFB_DIR"
-  curl -fL --retry 3 -o "/tmp/XeGfxIntelFB-0.10.zip" "https://github.com/watchthelight-labs/WTLIntelGfx/releases/download/$XIFB_TAG/XeGfxIntelFB-0.10.zip"
-  ditto -x -k "/tmp/XeGfxIntelFB-0.10.zip" "$XIFB_DIR"
-  rm -f "/tmp/XeGfxIntelFB-0.10.zip"
+# Build XeGfxIntelFB 0.9.7 with samwu07 bootvram+backlight+VBL patch for 8086:7D51
+XIFB_STAGE="$SRC/XeGfxIntelFB-bootvram"
+XIFB_BUILD="$OUTROOT/kexts/XeGfxIntelFB-bootvram"
+XIFB_KEXT="$XIFB_BUILD/XeGfxIntelFB/XeGfxIntelFB.kext"
+if [ ! -d "$XIFB_KEXT" ] || ! strings "$XIFB_KEXT/Contents/MacOS/XeGfxIntelFB" 2>/dev/null | grep 'boot vram: console' >/dev/null 2>&1; then
+  echo "→ XeGfxIntelFB (0.9.7 + bootvram + VBL + parlaklik yamasi) derleniyor..."
+  rm -rf "$XIFB_STAGE" "$XIFB_BUILD"
+  mkdir -p "$XIFB_STAGE/kexts" "$XIFB_STAGE/build"
+  ditto --norsrc --noextattr "$WTL/kexts/XeGfxIntelFB" "$XIFB_STAGE/kexts/XeGfxIntelFB"
+  cp "$WTL/build/build_xegfxintelfb.sh" "$XIFB_STAGE/build/build_xegfxintelfb.sh"
+  sed -i '' 's/-Werror //g' "$XIFB_STAGE/build/build_xegfxintelfb.sh" 2>/dev/null || true
+  curl -fL --retry 3 -o "/tmp/bootvram.patch" \
+    "https://raw.githubusercontent.com/samwu07/xegfx-thinkbook14plus-mtl/main/metal-stack/xeintelfb/bootvram.patch"
+  (cd "$XIFB_STAGE" && patch -p1 -N < "/tmp/bootvram.patch")
+  rm -f "/tmp/bootvram.patch"
+  OUTROOT="$XIFB_BUILD" bash "$XIFB_STAGE/build/build_xegfxintelfb.sh"
+  plutil -replace CFBundleVersion -string 0.9.7 "$XIFB_KEXT/Contents/Info.plist"
+  plutil -replace CFBundleShortVersionString -string 0.9.7 "$XIFB_KEXT/Contents/Info.plist"
+  "$PB" -c "Set :IOKitPersonalities:XeGfxIntelFramebuffer:IOPCIMatch 0x7d518086 0x7d678086" "$XIFB_KEXT/Contents/Info.plist"
+  "$PB" -c "Delete :IOKitPersonalities:XeGfxBacklight" "$XIFB_KEXT/Contents/Info.plist" >/dev/null 2>&1 || true
+  "$PB" -c "Add :IOKitPersonalities:XeGfxBacklight dict" "$XIFB_KEXT/Contents/Info.plist"
+  "$PB" -c "Add :IOKitPersonalities:XeGfxBacklight:CFBundleIdentifier string org.watchthelight.XeGfxIntelFB" "$XIFB_KEXT/Contents/Info.plist"
+  "$PB" -c "Add :IOKitPersonalities:XeGfxBacklight:IOClass string XeGfxBacklight" "$XIFB_KEXT/Contents/Info.plist"
+  "$PB" -c "Add :IOKitPersonalities:XeGfxBacklight:IOProviderClass string IOACPIPlatformDevice" "$XIFB_KEXT/Contents/Info.plist"
+  "$PB" -c "Add :IOKitPersonalities:XeGfxBacklight:IONameMatch string APP0002" "$XIFB_KEXT/Contents/Info.plist"
+  "$PB" -c "Add :IOKitPersonalities:XeGfxBacklight:IOProbeScore integer 1000" "$XIFB_KEXT/Contents/Info.plist"
+  find "$XIFB_KEXT" -name '._*' -delete
+  codesign -s - -f "$XIFB_KEXT" >/dev/null 2>&1 || true
 fi
-XIFB_KEXT="$XIFB_DIR/pkg-xeintelfb-0.10/XeGfxIntelFB.kext"
-"$PB" -c "Set :IOKitPersonalities:XeGfxIntelFramebuffer:IOPCIMatch 0x7d518086 0x7d678086" "$XIFB_KEXT/Contents/Info.plist"
-codesign -s - -f "$XIFB_KEXT" >/dev/null 2>&1 || true
 
 # --- 4. Userland (libdrm + Mesa ANV) ---
 echo "=== [4/7] libdrm ve Mesa ANV kontrol/derleme ==="
@@ -330,6 +359,16 @@ fi
 # --- 6. Kernel Kexts (Tahoe 26) ---
 echo "=== [6/7] XeGfxAccel (26) ve XeGfxAGDC kontrol/derleme ==="
 if [ "$HAS_KEXTS" -eq 0 ] || [ "${1:-}" = "--force" ]; then
+  # Target XeGfxIntelFramebuffer specifically so UEFIGraphicsFB (.Display_boot) never misleads AGDC
+  python3 - <<PY "$WTL/kexts/XeGfxAGDC/nvrm-agdc.cpp"
+import sys
+p = sys.argv[1]
+s = open(p).read()
+s2 = s.replace('#define AGDC_FB_CLASS     "IONDRVFramebuffer"', '#define AGDC_FB_CLASS     "XeGfxIntelFramebuffer"', 1)
+if s2 != s:
+    open(p, 'w').write(s2)
+    print("✓ nvrm-agdc.cpp: AGDC_FB_CLASS = XeGfxIntelFramebuffer yamasi uygulandi.")
+PY
   export OGKM OUTROOT="$OUTROOT/kexts"
   bash "$WTL/build/build_xegfxaccel.sh"
   bash "$WTL/build/build_xegfxagdc.sh"
@@ -460,6 +499,7 @@ fi
 
 sysctl -w debug.xegfx_agdc_k5=1
 sysctl -w debug.nvaccelfb=1
+sleep 1
 sysctl -w debug.nvaccelfb=3
 sysctl -w debug.nvaccel_iop=1
 nvram 7C436110-AB2A-4BBB-A880-FE41995C9F82:xeintelfb-starts=%00 2>/dev/null || true
@@ -467,20 +507,57 @@ nvram 7C436110-AB2A-4BBB-A880-FE41995C9F82:xeintelfb-starts=%00 2>/dev/null || t
 PIPED=$(sysctl -n debug.nvaccel_heads_piped 2>/dev/null || echo 0)
 if [ "${PIPED:-0}" = "0" ]; then
   echo "HATA: Display pipe baglanamadi (nvaccel_heads_piped=$PIPED)!"
-  sysctl debug.nvaccelfb debug.nvaccel_heads_published debug.nvaccel_heads_piped debug.xegfx_agdc 2>/dev/null || true
+  sysctl debug.nvaccelfb debug.nvaccel_heads_published debug.nvaccel_heads_piped debug.xegfx_agdc debug.xegfx_agdc_fbmap 2>/dev/null || true
   sysctl -b debug.xegfx_log 2>/dev/null | tail -n 25 || true
   echo "Ekran guvenligi icin WindowServer yeniden baslatilmadi. /tmp/xegfx-aktif-et.log dosyasini paylas."
   exit 1
 fi
 
-echo "✓ [6/6] Metal GPU hazir (piped=$PIPED)! Seffafliklar aciliyor ve WindowServer yeniden baslatiliyor (giris ekrani gelecek)..."
+AL=/Library/GPUBundles/nvmtl-allow.txt
+cat > "$AL" <<'ALLOW'
+!WindowServer
+!Terminal
+!Finder
+!Dock
+!System Settings
+!Safari
+ALLOW
+chmod 644 "$AL"
+
+# 90 sn Crash-Loop Korumasi: WindowServer >2 kez cokerse otomatik yazilimsal moda geri doner
+cat > /tmp/xegfx-ws-guard.sh <<'GUARD'
+#!/bin/bash
+AL=/Library/GPUBundles/nvmtl-allow.txt
+last=$(pgrep -x WindowServer | head -1)
+starts=0
+for _ in $(seq 1 90); do
+  sleep 1
+  now=$(pgrep -x WindowServer | head -1)
+  if [ -n "$now" ] && [ "$now" != "$last" ]; then
+    starts=$((starts + 1))
+    last=$now
+  fi
+  if [ $starts -gt 2 ]; then
+    printf '# crash-loop guard\n-WindowServer\n' > "$AL"
+    exit 0
+  fi
+done
+GUARD
+nohup bash /tmp/xegfx-ws-guard.sh >/dev/null 2>&1 </dev/null &
+disown || true
+
+echo "✓ [6/6] Metal GPU hazir (piped=$PIPED)! Seffafliklar aciliyor ve WindowServer yeniden baslatiliyor..."
 if [ -n "${SUDO_USER:-}" ]; then
   sudo -u "$SUDO_USER" defaults write -g com.apple.SwiftUI.DisableSolarium -bool NO || true
   sudo -u "$SUDO_USER" defaults write com.apple.universalaccess reduceTransparency -bool NO || true
   sudo -u "$SUDO_USER" defaults write com.apple.universalaccess reduceMotion -bool NO || true
 fi
-sleep 1
-killall WindowServer
+sleep 2
+sync
+old=$(pgrep -x WindowServer | head -1)
+killall WindowServer || true
+sleep 4
+[ "$(pgrep -x WindowServer | head -1)" != "$old" ] || launchctl kickstart -k system/com.apple.WindowServer || true
 ACTIVATE
 sudo chmod 755 /usr/local/bin/xegfx-aktif-et.sh
 
