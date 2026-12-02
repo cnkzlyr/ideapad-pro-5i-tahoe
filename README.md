@@ -21,19 +21,18 @@ Bu depo, **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)** üze
 
 ---
 
-## Hızlı Başlangıç (macOS Terminal'de Tek Komutla İndir)
+## Hızlı Başlangıç (macOS Terminal'de Tek Komutla Çalıştır)
 
-macOS'te **Terminal**'i aç (`Cmd + Space` → `Terminal`) ve depoyu indir:
+macOS'te **Terminal**'i aç (`Cmd + Space` → `Terminal`) ve aşağıdakini yapıştır:
 
 ```sh
-git clone https://github.com/cnkzlyr/ideapad-pro-5i-tahoe.git ~/tahoe-setup
-cd ~/tahoe-setup
-chmod +x scripts/*.sh
+mkdir -p ~/tahoe-setup && curl -sL https://github.com/cnkzlyr/ideapad-pro-5i-tahoe/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C ~/tahoe-setup && cd ~/tahoe-setup && chmod +x scripts/*.sh
 ```
-*(Eğer `git` komutu "Command Line Developer Tools" yükleme penceresi açarsa şimdilik sadece `curl` ile indirebilirsin:)*
+
+### Tek Script ile Hızlı Düzeltme (Sessiz Açılış + 2880x1800 Çözünürlük + Performans)
+Eğer SSD EFI zaten kuruluysa doğrudan bu tek scripti çalıştır (açılıştaki yazıları kapatır, çözünürlüğü `Max (2880x1800)` yapar, pencere animasyonlarını ve S0ix uyku kilitlenmelerini düzeltir):
 ```sh
-mkdir -p ~/tahoe-setup && curl -sL https://github.com/cnkzlyr/ideapad-pro-5i-tahoe/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C ~/tahoe-setup
-cd ~/tahoe-setup && chmod +x scripts/*.sh
+bash scripts/0-hepsi-duzelt.sh
 ```
 
 ---
