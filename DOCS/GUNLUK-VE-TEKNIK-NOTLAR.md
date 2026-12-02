@@ -97,3 +97,10 @@ Başlangıçta USB hazırlığı sırasında OpenCore tam `#[EB|LOG:EXITBS:START
     * Tahoe 26 için derlenen `XeGfxAccel.kext`, `XeGfxAGDC.kext`, `NVMTLDriver.bundle` (+ `air-runtime/libLLVM.dylib`), `libnvmtl_translate.dylib`, `Mesa ANV` + `libdrm`
     * SSD `config.plist` içine `amfi=0x80 ipc_control_port_options=0 xegfx.nvram_trace=0` ve `PciRoot(0x0)/Pci(0x2,0x0)` `AAPL,boot-display` eklenmesi
     * Kurulum sonrası GPU aktivasyonu için `/usr/local/bin/xegfx-aktif-et.sh` ve geri alma için `/usr/local/bin/xegfx-kaldir.sh`
+    * **Not:** İlk kurulumda `/usr/local/bin` dizini henüz var olmadığı için `tee` aşamasında durduysa, `mkdir -p /usr/local/bin` düzeltmesiyle `5-grafik-kur.sh` derlenmiş dosyaları atlayıp 2 saniyede aktivasyon scriptini yazar. `XeGfx` bilerek boot anında otomatik yüklenmez; açılış sonrasında `sudo /usr/local/bin/xegfx-aktif-et.sh` ile aşama 7 + AGDC + `WindowServer` yeniden başlatılarak etkinleştirilir.
+
+### E) Touchpad (`VoodooI2C` & Arrow Lake-H I2C `8086:7778-777B`, `7750-7751`)
+* **Sorun:** Standart `VoodooI2C` 2.9.1 sadece Sunrise Point – Ice Lake PCI ID'lerini eşleştirir; Arrow Lake-H Serial IO I2C kontrolcülerinin (`8086:7778`, `777A`, `777B`, `7750`, `7751`) PCI kimliklerini içermez. Ayrıca firmware I2C kontrolcülerini `D3hot` uyku durumunda bıraktığı için `VoodooI2CPCILakeController` (PMCSR üzerinden `D0`'a alma) gerekir.
+* **Çözüm ([`scripts/6-touchpad-duzelt.sh`](../scripts/6-touchpad-duzelt.sh)):**
+  * `WTLI2CArrowLake` yaklaşımıyla `EFI/OC/Kexts/ArrowLakeHI2C.kext` (kodsuz `Info.plist`) oluşturulur (`0x77788086&0xFFFCFFFF 0x77508086&0xFFFEFFFF`, Linux `intel-lpss-pci.c` `bxt_i2c_info` zamanlamaları: `I2CClkRate=133000000`, `42/171/208 ns`, `IOClass=VoodooI2CPCILakeController`).
+  * `-vi2c-force-polling` korunur ve yalnızca tek `VoodooInput.kext` kopyası aktif bırakılır.

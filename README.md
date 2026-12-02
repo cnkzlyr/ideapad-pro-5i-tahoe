@@ -17,7 +17,7 @@ Bu depo, **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)** üze
 | **Bluetooth** | Intel BT 5.4 | 🟡 `IntelBluetoothFirmware` + `IntelBTPatcher` + `BlueToolFixup` yüklü |
 | **Ses** | Arrow Lake-H Audio (`8086:7728`, `layout-id=21`) | 🟡 `SimpleHDA` + `AppleALC` yüklü (kontrol edilecek) |
 | **Batarya** | Lenovo EC | ✅ Çalışıyor (`SMCBatteryManager`) |
-| **Touchpad / Klavye** | I2C HID + PS/2 | ✅ Çalışıyor (`VoodooI2C` + `-vi2c-force-polling` + `VoodooPS2`) |
+| **Touchpad / Klavye** | I2C HID + PS/2 (`8086:7778-777B`, `7750-7751`) | 🔧 [`scripts/6-touchpad-duzelt.sh`](scripts/6-touchpad-duzelt.sh) (`ArrowLakeHI2C.kext` + `-vi2c-force-polling`) |
 | **NVMe SSD** | `1CC4:5414` | ✅ Çalışıyor (`SetApfsTrimTimeout=0`, `NVMeFix`) |
 
 > 📖 **Tüm süreç, Claude'un USB EFI müdahaleleri (`APIC.aml`/`DSDT.aml`), `EXITBS:START` ve `Setup Assistant` siyah ekran çözümleri, `bcdedit` UEFI kaydı ve teknik referanslar için:** [`DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md`](DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md)
@@ -29,6 +29,7 @@ Bu depo, **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)** üze
 * [`scripts/3-performans-ayarlari.sh`](scripts/3-performans-ayarlari.sh) — `pmset sleep 0` ve VESA arayüz hafifletmeleri
 * [`scripts/4-xegfx-hazirla.sh`](scripts/4-xegfx-hazirla.sh) — `WTLIntelGfx` ön kontrol ve kaynak klonlama
 * [`scripts/5-grafik-kur.sh`](scripts/5-grafik-kur.sh) — `8086:7D51` için durum kontrollü ve kaldığı yerden devam eden tam `WTLIntelGfx / XeGfx` Metal grafik kurucusu
+* [`scripts/6-touchpad-duzelt.sh`](scripts/6-touchpad-duzelt.sh) — Arrow Lake-H I2C kontrolcüleri (`8086:7778-777B`, `7750-7751`) için `ArrowLakeHI2C.kext` + `VoodooI2C` eşlemesi
 * [`scripts/coz-recovery.sh`](scripts/coz-recovery.sh) — Recovery Terminal üzerinden `Setup Assistant` siyah ekranını atlama scripti
 
 ---
@@ -41,10 +42,13 @@ macOS'te **Terminal**'i aç (`Cmd + Space` → `Terminal`) ve aşağıdakini yap
 mkdir -p ~/tahoe-setup && curl -sL https://github.com/cnkzlyr/ideapad-pro-5i-tahoe/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C ~/tahoe-setup && cd ~/tahoe-setup && chmod +x scripts/*.sh
 ```
 
-### Tek Script ile Hızlı Düzeltme (Sessiz Açılış + 2880x1800 Çözünürlük + Performans)
-Eğer SSD EFI zaten kuruluysa doğrudan bu tek scripti çalıştır (açılıştaki yazıları kapatır, çözünürlüğü `Max (2880x1800)` yapar, pencere animasyonlarını ve S0ix uyku kilitlenmelerini düzeltir):
+### Tek Komutla Sessiz Açılış + Touchpad + GPU Tamamlama
 ```sh
-bash scripts/0-hepsi-duzelt.sh
+mkdir -p ~/tahoe-setup && curl -sL https://github.com/cnkzlyr/ideapad-pro-5i-tahoe/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C ~/tahoe-setup && cd ~/tahoe-setup && chmod +x scripts/*.sh && bash scripts/0-hepsi-duzelt.sh && bash scripts/6-touchpad-duzelt.sh && bash scripts/5-grafik-kur.sh
+```
+Ardından yeniden başlatıp açılışta Metal GPU'yu devreye almak için:
+```sh
+sudo /usr/local/bin/xegfx-aktif-et.sh
 ```
 
 ---

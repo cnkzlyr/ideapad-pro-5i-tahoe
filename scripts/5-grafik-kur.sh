@@ -62,7 +62,8 @@ HAS_RUST=0; [ -x "$HOME/.cargo/bin/cargo" ] && HAS_RUST=1 || true
 HAS_ANV=0; [ -f "$X/prefix/lib/libvulkan_intel.dylib" ] && [ -f "$X/prefix/lib/libdrm.2.dylib" ] && HAS_ANV=1 || true
 HAS_PLUG=0; [ -x "$OUTROOT/plugin/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver" ] && [ -f "$OUTROOT/xlate/libnvmtl_translate.dylib" ] && HAS_PLUG=1 || true
 HAS_KEXTS=0; [ -d "$OUTROOT/kexts/XeGfxAccel/26/XeGfxAccel.kext" ] && [ -d "$OUTROOT/kexts/XeGfxAGDC/XeGfxAGDC.kext" ] && [ -d "$WTL/out/XeGfx.kext" ] && HAS_KEXTS=1 || true
-HAS_INST=0; [ -d "/Library/Extensions/XeGfx.kext" ] && [ -d "/Library/Extensions/XeGfxAccel.kext" ] && [ -d "/Library/Extensions/XeGfxIntelFB.kext" ] && [ -d "/Library/GPUBundles/NVMTLDriver.bundle" ] && HAS_INST=1 || true
+HAS_INST=0; [ -d "/Library/Extensions/XeGfx.kext" ] && [ -d "/Library/Extensions/XeGfxAccel.kext" ] && [ -d "/Library/Extensions/XeGfxAGDC.kext" ] && [ -d "/Library/Extensions/XeGfxIntelFB.kext" ] && [ -d "/Library/GPUBundles/NVMTLDriver.bundle" ] && [ -f "/Library/GPUBundles/nvmtl/libvulkan_intel.dylib" ] && HAS_INST=1 || true
+HAS_ACT=0; [ -x "/usr/local/bin/xegfx-aktif-et.sh" ] && [ -x "/usr/local/bin/xegfx-kaldir.sh" ] && HAS_ACT=1 || true
 
 status_line "$HAS_GPU"   "Intel Arc iGPU (8086:7D51)"
 status_line "$HAS_CLT"   "Xcode Command Line Tools"
@@ -74,6 +75,7 @@ status_line "$HAS_ANV"   "Mesa ANV + libdrm"
 status_line "$HAS_PLUG"  "NVMTLDriver.bundle + libnvmtl_translate.dylib"
 status_line "$HAS_KEXTS" "XeGfx 0.0.48 + XeGfxAccel (26) + XeGfxAGDC"
 status_line "$HAS_INST"  "Sisteme kurulum (/Library/Extensions & AuxKC)"
+status_line "$HAS_ACT"   "Aktiflestirme scripti (/usr/local/bin/xegfx-aktif-et.sh)"
 echo "====================================================================="
 echo ""
 
@@ -154,10 +156,12 @@ if [ "$HAS_LLVM" -eq 0 ]; then
   sudo "$MP/bin/port" -N install meson ninja glslang cmake pkgconfig bison flex python314
 fi
 
-if [ ! -x "$HOME/.venvs/mesa/bin/python3" ]; then
-  "$MP/bin/python3.14" -m venv "$HOME/.venvs/mesa"
+if [ "$HAS_ANV" -eq 0 ]; then
+  if [ ! -x "$HOME/.venvs/mesa/bin/python3" ]; then
+    "$MP/bin/python3.14" -m venv "$HOME/.venvs/mesa"
+  fi
+  "$HOME/.venvs/mesa/bin/pip" install --quiet --upgrade pip mako pyyaml packaging
 fi
-"$HOME/.venvs/mesa/bin/pip" install --quiet --upgrade pip mako pyyaml packaging
 
 if [ "$HAS_SPIRV" -eq 0 ]; then
   echo "→ SPIRV-LLVM-Translator derleniyor (5-15 dk surebilir)..."
@@ -320,13 +324,18 @@ PLIST
 fi
 
 # --- 6. Kernel Kexts (Tahoe 26) ---
-echo "=== [6/7] XeGfxAccel (26) ve XeGfxAGDC derleniyor ==="
-export OGKM OUTROOT="$OUTROOT/kexts"
-bash "$WTL/build/build_xegfxaccel.sh"
-bash "$WTL/build/build_xegfxagdc.sh"
+echo "=== [6/7] XeGfxAccel (26) ve XeGfxAGDC kontrol/derleme ==="
+if [ "$HAS_KEXTS" -eq 0 ] || [ "${1:-}" = "--force" ]; then
+  export OGKM OUTROOT="$OUTROOT/kexts"
+  bash "$WTL/build/build_xegfxaccel.sh"
+  bash "$WTL/build/build_xegfxagdc.sh"
+else
+  echo "✓ Kextler zaten derlenmis, atlaniyor (--force ile yeniden derlenebilir)."
+fi
 
 # --- 7. Sisteme Kurulum + AuxKC + Runtime Aktivasyon Scriptleri ---
 echo "=== [7/7] Kextler ve Metal plugin sisteme kuruluyor (AuxKC yeniden derlenecek) ==="
+if [ "$HAS_INST" -eq 0 ] || [ "${1:-}" = "--force" ]; then
 GPU="/Library/GPUBundles"
 NVMTL="$GPU/nvmtl"
 EXT="/Library/Extensions"
@@ -399,8 +408,12 @@ sudo rm -f "$KC.xifb-new"
 sudo kmutil create -n aux --volume-root / "${KARG[@]}" -B "$KB" -S "$KS" --repository "$EXT" -A "$KC.xifb-new" -z
 sudo mv -f "$KC.xifb-new" "$KC"
 sudo kcditto >/dev/null 2>&1 || true
+else
+  echo "✓ Kextler ve Metal plugin zaten kurulu, AuxKC yeniden derlemesi atlaniyor (--force ile zorlanabilir)."
+fi
 
 # Create runtime activator & uninstaller
+sudo mkdir -p /usr/local/bin
 sudo tee /usr/local/bin/xegfx-aktif-et.sh >/dev/null <<'ACTIVATE'
 #!/bin/bash
 set -euo pipefail
