@@ -53,6 +53,7 @@ rapor_al() {
     ioreg -rc IOFramebuffer -l -w0 2>/dev/null | grep -E '\+-o |IOClass|IOName|MetalPluginName|VRAM|DisplayPipe|xeintelfb' | head -n 45 || true
     echo "XeGfx / AGDC / Accel servisleri:"
     ioreg -rc NMXAccel -l -w0 2>/dev/null | grep -E '\+-o |IOClass|MetalPluginName|NVAccel|heads' | head -n 25 || true
+    ioreg -rc XeGfxDeviceControl -l -w0 2>/dev/null | head -n 15 || true
     ioreg -rc XeGfxResident -l -w0 2>/dev/null | head -n 40 || true
     echo "Sysctl xegfx / nvaccel:"
     sysctl debug.xegfx_stage debug.xegfx_results debug.xegfx_running debug.xegfx_progress debug.xegfx_agdc debug.xegfx_agdc_k5 debug.nvaccelfb debug.nvaccel_iop debug.nvaccel_heads_published debug.nvaccel_heads_piped 2>&1 || true
@@ -73,10 +74,14 @@ for b in blocks:
         print('---')
 PY
     echo "Yuklu VoodooI2C / HID / PS2:"
-    ioreg -rc VoodooI2CPCILakeController -l -w0 2>/dev/null | head -n 25 || true
-    ioreg -rc VoodooI2CPCIController -l -w0 2>/dev/null | head -n 25 || true
-    ioreg -rc VoodooI2CHIDDevice -l -w0 2>/dev/null | head -n 20 || true
+    ioreg -rc VoodooI2CPCILakeController -l -w0 2>/dev/null | head -n 20 || true
+    ioreg -rc VoodooI2CPCIController -l -w0 2>/dev/null | head -n 20 || true
+    ioreg -rc VoodooI2CDeviceNub -l -w0 2>/dev/null | head -n 25 || true
+    ioreg -rc VoodooI2CHIDDevice -l -w0 2>/dev/null | grep -v '"Elements"' | head -n 25 || true
+    ioreg -rc VoodooI2CPrecisionTouchpadHIDEventDriver -l -w0 2>/dev/null | head -n 20 || true
     ioreg -rc VoodooPS2Trackpad -l -w0 2>/dev/null | head -n 10 || true
+    [ -x /usr/local/bin/i2c-touchpad-enable ] && echo "i2c-touchpad-enable log:" && tail -n 10 /tmp/i2c-touchpad-enable.log 2>/dev/null || true
+    [ -f /tmp/xegfx-aktif-et.log ] && echo "xegfx-aktif-et log:" && cat /tmp/xegfx-aktif-et.log 2>/dev/null || true
     echo "ACPI I2C / Touchpad / GPI0 dugumleri:"
     ioreg -p IOACPIPlane -l -w0 2>/dev/null | grep -E -B1 -A6 'TPD|ELAN|SYNA|PNP0C50|MSFT000|GPI0|I2C[0-5]' | head -n 90 || true
     echo ""
@@ -187,6 +192,8 @@ PY
       echo "debug.xegfx_log son 35 satir:"
       sysctl -b debug.xegfx_log 2>/dev/null | tail -n 35 || true
     fi
+    echo "Son 5 dk kernel log (VoodooI2C/XeGfx/NVAccel/AGDC):"
+    log show --last 5m --predicate 'eventMessage CONTAINS "VoodooI2C" OR eventMessage CONTAINS "XeGfx" OR eventMessage CONTAINS "NVAccel" OR eventMessage CONTAINS "AGDC"' --style compact 2>/dev/null | tail -n 50 || true
     echo "==================== RAPOR SONU ($ETIKET) ===================="
   } > "$OUT" 2>&1
 }
@@ -197,14 +204,18 @@ echo "✓ Ilk rapor yazildi: $RAPOR_ONCE"
 
 echo ""
 echo "=== [2/3] Yardimci scriptler hazirlaniyor ve eksikler tamamlaniyor ==="
-WORK_DIR="$SCRIPT_DIR"
-if [ ! -f "$WORK_DIR/0-hepsi-duzelt.sh" ] || [ ! -f "$WORK_DIR/5-grafik-kur.sh" ] || [ ! -f "$WORK_DIR/6-touchpad-duzelt.sh" ]; then
-  echo "→ Tum script paketi GitHub'dan ~/tahoe-setup icine indiriliyor..."
-  mkdir -p "$HOME/tahoe-setup"
-  curl -fsSL https://github.com/cnkzlyr/ideapad-pro-5i-tahoe/archive/refs/heads/main.tar.gz \
-    | tar -xz --strip-components=1 -C "$HOME/tahoe-setup"
+echo "→ Tum script paketi GitHub'dan ~/tahoe-setup icine guncelleniyor..."
+mkdir -p "$HOME/tahoe-setup"
+if curl -fsSL https://github.com/cnkzlyr/ideapad-pro-5i-tahoe/archive/refs/heads/main.tar.gz \
+  | tar -xz --strip-components=1 -C "$HOME/tahoe-setup" 2>/dev/null; then
   WORK_DIR="$HOME/tahoe-setup/scripts"
   chmod +x "$WORK_DIR"/*.sh
+else
+  WORK_DIR="$SCRIPT_DIR"
+fi
+if [ ! -f "$WORK_DIR/0-hepsi-duzelt.sh" ] || [ ! -f "$WORK_DIR/5-grafik-kur.sh" ] || [ ! -f "$WORK_DIR/6-touchpad-duzelt.sh" ]; then
+  echo "HATA: Yardimci scriptler indirilemedi/bulunamadi."
+  exit 1
 fi
 
 echo "→ (A) Sessiz acilis, 2880x1800 cozunurluk, S0ix uyku ve performans ayarlari uygulaniyor..."

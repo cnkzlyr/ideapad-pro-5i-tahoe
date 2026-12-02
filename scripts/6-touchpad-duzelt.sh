@@ -160,6 +160,11 @@ for idx, e in enumerate(kadd):
         'VoodooI2CHID.kext',
     ):
         e['Enabled'] = True
+    if bp in (
+        'VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Trackpad.kext',
+        'VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Mouse.kext',
+    ):
+        e['Enabled'] = False
     if bp == 'VoodooI2C.kext/Contents/PlugIns/VoodooInput.kext':
         e['Enabled'] = not ps2_vinput_enabled
     if bp in ('VoodooI2CHID.kext', 'VoodooI2C.kext'):
@@ -182,13 +187,143 @@ with open(cfg_path, 'wb') as f:
     plistlib.dump(cfg, f)
 
 print("✓ Kernel->Add sirasina ArrowLakeHI2C.kext eklendi (indeks:", insert_idx, ")")
+print("✓ VoodooPS2Trackpad / VoodooPS2Mouse kapatildi (I2C ile cakismayi onlemek icin).")
 print("✓ Guncel boot-args:", nv['boot-args'])
 PY
+
+echo "=== [5/5] Synaptics SYNA2BA6 Function Switch (Surface+Button Switch) uyandiricisi kuruluyor ==="
+# VoodooI2CHID < 2026-11-09 (#82) Feature Report 6 (Surface Switch 0x57 + Button Switch 0x58 = 0x03) gondermedigi icin
+# SYNA2BA6 (0x06CB:0xCF00) baglandigi halde girdi vermeyebiliyor. Bu arac acilista, uykudan donuste ve simdi Rapor 6'yi acar.
+if command -v clang >/dev/null 2>&1; then
+  SRC_TMP=$(mktemp /tmp/i2c-tp-enable.XXXXXX.c)
+  cat > "$SRC_TMP" <<'CSRC'
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/IOMessage.h>
+#include <IOKit/hid/IOHIDDevice.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+static io_connect_t g_pwr = 0;
+
+static void enable_device(io_service_t svc) {
+    IOHIDDeviceRef dev = IOHIDDeviceCreate(kCFAllocatorDefault, svc);
+    if (!dev) return;
+    IOReturn rc = IOHIDDeviceOpen(dev, kIOHIDOptionsTypeNone);
+    if (rc != kIOReturnSuccess) {
+        fprintf(stderr, "i2c-touchpad-enable: IOHIDDeviceOpen rc=0x%08x\n", rc);
+        CFRelease(dev);
+        return;
+    }
+    uint8_t r4[2] = { 0x04, 0x03 }; /* Precision Touchpad Input Mode = 3 */
+    uint8_t r6[2] = { 0x06, 0x03 }; /* Function Switch: Surface=1 (0x57), Button=1 (0x58) */
+    IOReturn rc4 = IOHIDDeviceSetReport(dev, kIOHIDReportTypeFeature, 4, r4, sizeof(r4));
+    IOReturn rc6 = IOHIDDeviceSetReport(dev, kIOHIDReportTypeFeature, 6, r6, sizeof(r6));
+    printf("i2c-touchpad-enable: Feature Report 4 -> 0x%08x, Report 6 (0x03) -> 0x%08x\n", rc4, rc6);
+    fflush(stdout);
+    IOHIDDeviceClose(dev, kIOHIDOptionsTypeNone);
+    CFRelease(dev);
+}
+
+static void enable_all(void) {
+    CFMutableDictionaryRef match = IOServiceMatching("VoodooI2CHIDDevice");
+    if (!match) return;
+    io_iterator_t it = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, match, &it) == KERN_SUCCESS) {
+        io_service_t svc;
+        while ((svc = IOIteratorNext(it))) {
+            enable_device(svc);
+            IOObjectRelease(svc);
+        }
+        IOObjectRelease(it);
+    }
+}
+
+static void on_match(void *ctx, io_iterator_t it) {
+    (void)ctx;
+    io_service_t svc;
+    while ((svc = IOIteratorNext(it))) {
+        usleep(150000);
+        enable_device(svc);
+        IOObjectRelease(svc);
+    }
+}
+
+static void on_power(void *ctx, io_service_t y, natural_t msg_type, void *msg_arg) {
+    (void)ctx; (void)y;
+    if (msg_type == kIOMessageCanSystemSleep) {
+        IOAllowPowerChange(g_pwr, (long)msg_arg);
+    } else if (msg_type == kIOMessageSystemWillSleep) {
+        IOAllowPowerChange(g_pwr, (long)msg_arg);
+    } else if (msg_type == kIOMessageSystemHasPoweredOn) {
+        usleep(500000);
+        enable_all();
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--once") == 0) {
+        enable_all();
+        return 0;
+    }
+    IONotificationPortRef note = IONotificationPortCreate(kIOMainPortDefault);
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), IONotificationPortGetRunLoopSource(note), kCFRunLoopDefaultMode);
+    io_iterator_t it = 0;
+    IOServiceAddMatchingNotification(note, kIOMatchedNotification, IOServiceMatching("VoodooI2CHIDDevice"), on_match, NULL, &it);
+    on_match(NULL, it);
+    IONotificationPortRef pnote = NULL;
+    io_object_t pnot = 0;
+    g_pwr = IORegisterForSystemPower(NULL, &pnote, on_power, &pnot);
+    if (g_pwr && pnote) {
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), IONotificationPortGetRunLoopSource(pnote), kCFRunLoopDefaultMode);
+    }
+    CFRunLoopRun();
+    return 0;
+}
+CSRC
+  sudo mkdir -p /usr/local/bin
+  sudo clang -O2 -Wall -framework IOKit -framework CoreFoundation "$SRC_TMP" -o /usr/local/bin/i2c-touchpad-enable
+  rm -f "$SRC_TMP"
+  sudo chmod 755 /usr/local/bin/i2c-touchpad-enable
+
+  sudo tee /Library/LaunchDaemons/org.cnkzlyr.i2c-touchpad-enable.plist >/dev/null <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>org.cnkzlyr.i2c-touchpad-enable</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/i2c-touchpad-enable</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/i2c-touchpad-enable.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/i2c-touchpad-enable.log</string>
+</dict>
+</plist>
+PLIST
+  sudo chmod 644 /Library/LaunchDaemons/org.cnkzlyr.i2c-touchpad-enable.plist
+  sudo launchctl bootout system/org.cnkzlyr.i2c-touchpad-enable 2>/dev/null || true
+  sudo launchctl bootstrap system /Library/LaunchDaemons/org.cnkzlyr.i2c-touchpad-enable.plist 2>/dev/null || true
+  echo "✓ Canli test (Feature Report 6 = 0x03) gonderiliyor:"
+  sudo /usr/local/bin/i2c-touchpad-enable --once || true
+else
+  echo "UYARI: clang bulunamadi, Function Switch uyandiricisi derlenemedi."
+fi
 
 echo ""
 echo "====================================================================="
 echo "✓ TOUCHPAD YAMASI TAMAMLANDI!"
+echo "Eger VoodooI2CHID su an yukluyse touchpad hemen simdi bile calismaya baslamis olabilir!"
 echo "Yeniden baslattiktan sonra kontrol etmek istersen Terminal'de calistir:"
-echo "  ioreg -rc VoodooI2CPCILakeController -l -w0 | grep -E 'IOPCIMatch|I2CClkRate|COMP'"
+echo "  ioreg -rc VoodooI2CDeviceNub -l -w0 | head -n 20"
 echo "  ioreg -rc VoodooI2CHIDDevice | head -n 10"
 echo "====================================================================="

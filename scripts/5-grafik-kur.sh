@@ -117,9 +117,9 @@ if [ -n "${EFI_SLICE:-}" ]; then
         *) NEW_ARGS="$NEW_ARGS $flag" ;;
       esac
     done
-    NEW_ARGS=$(printf '%s' "$NEW_ARGS" | sed -E 's/ +/ /g; s/^ //; s/ $//')
+    NEW_ARGS=$(printf '%s' "$NEW_ARGS" | sed -E 's/(^| )-igfxvesa( |$)/ /g; s/ +/ /g; s/^ //; s/ $//')
     sudo "$PB" -c "Set :NVRAM:Add:$GUID:boot-args $NEW_ARGS" "$CFG"
-    # GFX0 property for XeGfxIntelFB
+    # GFX0 property for XeGfxIntelFB + disable UEFIGraphicsFB (prevents .Display_boot conflict)
     "$PB" -c "Print :DeviceProperties:Add:PciRoot(0x0)/Pci(0x2,0x0)" "$CFG" >/dev/null 2>&1 || \
       sudo "$PB" -c "Add :DeviceProperties:Add:PciRoot(0x0)/Pci(0x2,0x0) dict" "$CFG"
     "$PB" -c "Print :DeviceProperties:Add:PciRoot(0x0)/Pci(0x2,0x0):name" "$CFG" >/dev/null 2>&1 || \
@@ -134,9 +134,13 @@ d = c.setdefault('DeviceProperties', {}).setdefault('Add', {}).setdefault('PciRo
 d['AAPL,boot-display'] = b'\x01\x00\x00\x00'
 d['name'] = 'display'
 d['model'] = 'Intel Arrow Lake Xe-LPG+'
+for e in c.get('Kernel', {}).get('Add', []):
+    if e.get('BundlePath') == 'UEFIGraphicsFB.kext' and e.get('Enabled'):
+        e['Enabled'] = False
+        print('✓ UEFIGraphicsFB.kext kapatildi (XeGfxIntelFB/AGDC cakismasi giderildi).')
 with open(p, 'wb') as f: plistlib.dump(c, f)
 PY
-    echo "✓ SSD EFI guncellendi (boot-args + GFX0 display ozelligi)."
+    echo "✓ SSD EFI guncellendi (boot-args, UEFIGraphicsFB kapali, GFX0 display ozelligi)."
   fi
 fi
 
@@ -418,6 +422,15 @@ sudo tee /usr/local/bin/xegfx-aktif-et.sh >/dev/null <<'ACTIVATE'
 #!/bin/bash
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "sudo ile calistirin: sudo /usr/local/bin/xegfx-aktif-et.sh"; exit 1; }
+exec > >(tee /tmp/xegfx-aktif-et.log) 2>&1
+
+if ioreg -rc UEFIGraphicsFB 2>/dev/null | grep -q UEFIGraphicsFB; then
+  echo "HATA: Su an sistem UEFIGraphicsFB (.Display_boot) ile acilmis!"
+  echo "XeGfxIntelFB + XeGfxAGDC'nin calismasi icin once 'sudo reboot' yapmalisin."
+  echo "(config.plist icinde UEFIGraphicsFB.kext devre disi birakildi, reboot sonrasi XeGfxIntelFB devreye girecek.)"
+  exit 1
+fi
+
 echo "→ [1/6] XeGfx kext yukleniyor..."
 kmutil load -b org.watchthelight.XeGfx || true
 sysctl -w debug.xegfx_wdog=30 >/dev/null 2>&1 || true
@@ -439,14 +452,35 @@ for _ in 1 2 3 4 5 6; do
 done
 
 sysctl -w debug.xegfx_agdc=1
-sleep 1
+AGDC_ST=0
+for _ in 1 2 3 4 5; do
+  AGDC_ST=$(sysctl -n debug.xegfx_agdc 2>/dev/null || echo 0)
+  [ "$AGDC_ST" = "1" ] && break
+  sleep 1
+done
+if [ "$AGDC_ST" != "1" ]; then
+  echo "HATA: XeGfxAGDC acilamadi (debug.xegfx_agdc=$AGDC_ST)!"
+  sysctl debug.xegfx_agdc debug.xegfx_agdc_k5 debug.xegfx_results 2>/dev/null || true
+  echo "Ekran guvenligi icin WindowServer yeniden baslatilmadi. /tmp/xegfx-aktif-et.log dosyasini paylas."
+  exit 1
+fi
+
 sysctl -w debug.xegfx_agdc_k5=1
 sysctl -w debug.nvaccelfb=1
 sysctl -w debug.nvaccelfb=3
 sysctl -w debug.nvaccel_iop=1
 nvram 7C436110-AB2A-4BBB-A880-FE41995C9F82:xeintelfb-starts=%00 2>/dev/null || true
 
-echo "✓ [6/6] Metal GPU hazir! Seffafliklar aciliyor ve WindowServer yeniden baslatiliyor (giris ekrani gelecek)..."
+PIPED=$(sysctl -n debug.nvaccel_heads_piped 2>/dev/null || echo 0)
+if [ "${PIPED:-0}" = "0" ]; then
+  echo "HATA: Display pipe baglanamadi (nvaccel_heads_piped=$PIPED)!"
+  sysctl debug.nvaccelfb debug.nvaccel_heads_published debug.nvaccel_heads_piped debug.xegfx_agdc 2>/dev/null || true
+  sysctl -b debug.xegfx_log 2>/dev/null | tail -n 25 || true
+  echo "Ekran guvenligi icin WindowServer yeniden baslatilmadi. /tmp/xegfx-aktif-et.log dosyasini paylas."
+  exit 1
+fi
+
+echo "✓ [6/6] Metal GPU hazir (piped=$PIPED)! Seffafliklar aciliyor ve WindowServer yeniden baslatiliyor (giris ekrani gelecek)..."
 if [ -n "${SUDO_USER:-}" ]; then
   sudo -u "$SUDO_USER" defaults write -g com.apple.SwiftUI.DisableSolarium -bool NO || true
   sudo -u "$SUDO_USER" defaults write com.apple.universalaccess reduceTransparency -bool NO || true
