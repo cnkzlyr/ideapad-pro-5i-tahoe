@@ -77,7 +77,7 @@ case "${1:-kur}" in
     ;;
 
   120hz-ac|120hz-kapat)
-    EFI_SLICE=$(diskutil list internal physical | awk '/ EFI /{print $NF; exit}')
+    EFI_SLICE=$(diskutil list internal physical | awk '/ EFI /{if(!f){print $NF; f=1}}')
     [ -n "${EFI_SLICE:-}" ] || { echo "HATA: Dahili EFI bölümü bulunamadı."; exit 1; }
     diskutil mount "$EFI_SLICE" >/dev/null || true
     MNT=$(diskutil info "$EFI_SLICE" | awk -F': *' '/Mount Point/{print $2}')
@@ -214,11 +214,37 @@ bash build/build_plugin.sh
 
 BUILT_XEGFX=0
 if [ -d "$U/src/xe-src/drm-kmod" ] && [ -d "$U/src/xe-src/freebsd" ]; then
-  echo "→ ~/src/xe-src mevcut: XeGfx.kext (SLPC debug.xegfx_gt_min + xgGtMin) derleniyor..."
-  if run_as_user "cd '$WORK' && bash build/build_xegfx.sh"; then
-    [ -d "$WORK/out/XeGfx.kext" ] && BUILT_XEGFX=1
+  FW_SRC=""
+  if [ -f "$U/src/xe-src/linux-firmware/mtl_guc_70.bin" ]; then
+    FW_SRC="$U/src/xe-src/linux-firmware"
+  elif [ -f "/Library/Extensions/XeGfx.kext/Contents/Resources/mtl_guc_70.bin" ]; then
+    FW_SRC="/Library/Extensions/XeGfx.kext/Contents/Resources"
+  fi
+  if [ -n "$FW_SRC" ]; then
+    echo "→ ~/src/xe-src + GuC firmware ($FW_SRC) mevcut: XeGfx.kext (SLPC debug.xegfx_gt_min + xgGtMin) derleniyor..."
+    if run_as_user "export SDKROOT=\"\$(xcrun --sdk macosx --show-sdk-path)\" NO_LINKCHECK=1; cd '$WORK' && mkdir -p out/fw && \
+      cp '$FW_SRC/mtl_guc_70.bin' out/fw/mtl_guc_70.bin && \
+      if [ -f '$FW_SRC/LICENSE.i915' ]; then cp '$FW_SRC/LICENSE.i915' out/fw/LICENSE.i915; else : > out/fw/LICENSE.i915; fi && \
+      export XEGFX_FW=\"\$PWD/out/fw\"; \
+      B=\$(sw_vers -buildVersion); \
+      if [ ! -f \"\$HOME/.cache/xegfx/kpi-\$B.json\" ]; then \
+        mkdir -p out/kpi-cache; export XEGFX_KPI_CACHE=\"\$PWD/out/kpi-cache\"; \
+        python3 -c 'import json,sys; b=sys.argv[1]; allow=[l.strip() for l in open(\"tools/xnu-allow.txt\") if l.strip()]; json.dump({\"build\":b,\"full\":True,\"exported\":{\"_\"+s:\"xnu\" for s in allow},\"absent\":[]}, open(f\"out/kpi-cache/kpi-{b}.json\",\"w\"))' \"\$B\"; \
+      fi; \
+      bash build/build_xegfx.sh"; then
+      if [ -d "$WORK/out/XeGfx.kext" ] \
+         && grep -a -q "xegfx_gt_min" "$WORK/out/XeGfx.kext/Contents/MacOS/XeGfx" \
+         && grep -a -q "mtl_guc_70.bin" "$WORK/out/XeGfx.kext/Contents/MacOS/XeGfx"; then
+        BUILT_XEGFX=1
+        echo "✓ XeGfx.kext (SLPC xgGtMin + debug.xegfx_gt_min + gömülü mtl_guc_70.bin) derlendi ve doğrulandı."
+      else
+        echo "UYARI: Yeni XeGfx.kext sembol/firmware doğrulamasından geçemedi — mevcut kurulu XeGfx.kext korunacak."
+      fi
+    else
+      echo "UYARI: XeGfx.kext derlemesi atlandı (mevcut kurulu XeGfx.kext korunacak; diğer tüm yamalar yine aktif!)."
+    fi
   else
-    echo "UYARI: XeGfx.kext derlemesi atlandı (mevcut kurulu XeGfx.kext korunacak; diğer tüm yamalar yine aktif!)."
+    echo "NOT: mtl_guc_70.bin bulunamadı — mevcut kurulu XeGfx.kext korunacak (SLPC hariç diğer tüm yamalar aktif)."
   fi
 else
   echo "NOT: ~/src/xe-src bulunmadığı için XeGfx.kext (SLPC xgGtMin) yeniden derlenmedi; mevcut kurulu XeGfx.kext korunacak."
@@ -230,12 +256,12 @@ NEWFB="$OUTROOT/kexts/XeGfxIntelFB/XeGfxIntelFB.kext/Contents/MacOS/XeGfxIntelFB
 [ -f "$NEWFB" ] || NEWFB="$OUTROOT/kexts/XeGfxIntelFB/XeGfxIntelFB/XeGfxIntelFB.kext/Contents/MacOS/XeGfxIntelFB"
 NEWPL="$OUTROOT/plugin/NVMTLDriver"
 
-# Sembol doğrulamaları (eksik derlemeyi asla sisteme kurma)
-strings "$NEWACC/Contents/MacOS/XeGfxAccel" | grep -q "nvaccel_iop_zc_cache" || { echo "HATA: XeGfxAccel içinde GGTT cache yok!"; exit 1; }
-strings "$NEWACC/Contents/MacOS/XeGfxAccel" | grep -q "nvaccel_iop_xe_stats" || { echo "HATA: XeGfxAccel içinde timeline stats yok!"; exit 1; }
-strings "$NEWAGDC/Contents/MacOS/XeGfxAGDC" | grep -q "xegfx_agdc_k5_bgra"  || { echo "HATA: XeGfxAGDC içinde BGRA K5 yok!"; exit 1; }
-strings "$NEWFB"                            | grep -q "NVRMTiming (%s)"     || { echo "HATA: XeGfxIntelFB içinde PipeA NVRMTiming yok!"; exit 1; }
-strings "$NEWPL"                            | grep -q "VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR" || { echo "HATA: NVMTLDriver içinde HIGH priority yok!"; exit 1; }
+# Sembol doğrulamaları (pipefail + SIGPIPE olmaması için doğrudan grep -a -q)
+grep -a -q "nvaccel_iop_zc_cache"               "$NEWACC/Contents/MacOS/XeGfxAccel" || { echo "HATA: XeGfxAccel içinde GGTT cache yok!"; exit 1; }
+grep -a -q "nvaccel_iop_xe_stats"               "$NEWACC/Contents/MacOS/XeGfxAccel" || { echo "HATA: XeGfxAccel içinde timeline stats yok!"; exit 1; }
+grep -a -q "xegfx_agdc_k5_bgra"                 "$NEWAGDC/Contents/MacOS/XeGfxAGDC" || { echo "HATA: XeGfxAGDC içinde BGRA K5 yok!"; exit 1; }
+grep -a -q "NVRMTiming ("                       "$NEWFB"                            || { echo "HATA: XeGfxIntelFB içinde PipeA NVRMTiming yok!"; exit 1; }
+grep -a -q "VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR"  "$NEWPL"                            || { echo "HATA: NVMTLDriver içinde HIGH priority yok!"; exit 1; }
 echo "✓ Tüm yeni ikililer doğrulandı."
 
 echo "=== [3/4] Yedek alınıyor ve AuxKC güvenli biçimde yeniden derleniyor ==="
@@ -262,12 +288,13 @@ restore_all() {
 # XeGfxAccel & XeGfxAGDC: yeni bundle
 rm -rf "$EXT/XeGfxAccel.kext.new"; ditto "$NEWACC" "$EXT/XeGfxAccel.kext.new"
 rm -rf "$EXT/XeGfxAGDC.kext.new";  ditto "$NEWAGDC" "$EXT/XeGfxAGDC.kext.new"
-# XeGfxIntelFB: mevcut 0x7d518086 Info.plist korunur, ikili 0.10.1 ile güncellenir
+# XeGfxIntelFB: mevcut 0x7d518086 Info.plist korunur, ikili 0.10.1 ile güncellenir, PWM olmayan XeGfxBacklight temizlenir
 rm -rf "$EXT/XeGfxIntelFB.kext.new"; ditto "$EXT/XeGfxIntelFB.kext" "$EXT/XeGfxIntelFB.kext.new"
 cp "$NEWFB" "$EXT/XeGfxIntelFB.kext.new/Contents/MacOS/XeGfxIntelFB"
 plutil -replace CFBundleVersion -string 0.10.1 "$EXT/XeGfxIntelFB.kext.new/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string 0.10.1 "$EXT/XeGfxIntelFB.kext.new/Contents/Info.plist"
 "$PB" -c "Set :IOKitPersonalities:XeGfxIntelFramebuffer:IOPCIMatch 0x7d518086 0x7d678086" "$EXT/XeGfxIntelFB.kext.new/Contents/Info.plist" 2>/dev/null || true
+"$PB" -c "Delete :IOKitPersonalities:XeGfxBacklight" "$EXT/XeGfxIntelFB.kext.new/Contents/Info.plist" 2>/dev/null || true
 codesign -s - -f "$EXT/XeGfxIntelFB.kext.new" >/dev/null 2>&1 || true
 
 TARGETS=(XeGfxAccel XeGfxAGDC XeGfxIntelFB)
@@ -295,7 +322,7 @@ fi
 INS=$(kmutil inspect -a x86_64 -A "$NEW_KC" 2>/dev/null)
 miss=0
 for b in $OLD_KEXTS; do
-  printf '%s\n' "$INS" | grep -q "^$b[[:space:]]" || { echo "EKSIK KEXT: $b"; miss=1; }
+  grep -q "^$b[[:space:]]" <<< "$INS" || { echo "EKSIK KEXT: $b"; miss=1; }
 done
 if [ "$miss" != 0 ]; then
   echo "HATA: Yeni AuxKC'de eksik kext var. Geri alındı, hiçbir şey değişmedi."

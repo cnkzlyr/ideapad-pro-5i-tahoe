@@ -87,4 +87,13 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
 * **Yapılan:**
   * [`gpu/patches/xegfxintelfb/0002-xifb-0.10-bootvram-hwcursor-pipetiming-vbl-120hz.patch`](../gpu/patches/xegfxintelfb/0002-xifb-0.10-bootvram-hwcursor-pipetiming-vbl-120hz.patch): `curSetup()` dinamik hale getirildi — `fbEnd > 0xFFFA0000` ise (`0xFFFC7000 <= 0xFFFE0000`) otomatik olarak **128×128 ARGB (`MCURSOR_MODE_128_ARGB_AX = 0x22`, 16 sayfa)** donanım imlecini `0xFFFE0000` adresine yerleştirir (GOP framebuffer'ın üstünde +100 KB, GGTT tepesinin altında +64 KB güvenlik boşluğu!).
   * [`scripts/xegfx-performans-kur.sh`](../scripts/xegfx-performans-kur.sh): `export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"` eklendi, zararsız `git fetch 137618a` uyarısı susturuldu.
-* **Durum:** Derleme, kurulum, yeniden başlatma ve `test` + `tam-teshis` ölçümleri bekleniyor.
+* **Sonuç:** `XeGfxAccel.kext` (292 KB), `XeGfxAGDC.kext`, `XeGfxIntelFB.kext 0.10.1` (73 KB) ve `NVMTLDriver` **dördü birden sıfır hatayla derlendi**! Ayrıca cihazda `~/src/xe-src` mevcut olduğu için `XeGfx.kext` (SLPC 2350 MHz boost) de derlenebilir durumda. İki küçük betik hatası kurulum öncesi durdurdu: `out/` klasörü yoktu ve `set -o pipefail` altında `strings | grep -q` SIGPIPE (141) döndürdü.
+
+### Deneme #3 — 2026-12-02 (Betik SIGPIPE + `XeGfx.kext` SLPC / GuC Firmware Güvencesi)
+* **Yapılan:**
+  * [`scripts/xegfx-performans-kur.sh`](../scripts/xegfx-performans-kur.sh):
+    * `mkdir -p out` + `SDKROOT` + `NO_LINKCHECK=1` (yüklü `XeGfx` varken `BootKernelExtensions.kc` okuma kilidine takılmaması için `tools/xnu-allow.txt` tabanlı geçici KPI önbelleği) ile `XeGfx.kext` (SLPC `xgGtMin` + `debug.xegfx_gt_min`) derlemesi etkinleştirildi.
+    * **GuC firmware güvencesi:** `mtl_guc_70.bin` kaynak klasörde yoksa mevcut `/Library/Extensions/XeGfx.kext/Contents/Resources/` dizininden kopyalanır ve kurulum öncesi yeni `XeGfx` ikilisinin içinde hem `xegfx_gt_min` hem `mtl_guc_70.bin` bulunduğu doğrulanır.
+    * `set -o pipefail` altında SIGPIPE (141) üreten `strings | grep -q`, `printf | grep -q` ve erken `awk exit` kalıpları güvenli `grep -a -q`, herestring (`<<< "$INS"`) ve bayraklı `awk` ile değiştirildi.
+    * PWM arka aydınlatması olmayan OLED panelde artık kullanılmayan `XeGfxBacklight` kişiliği `XeGfxIntelFB.kext` `Info.plist`'inden temizlendi.
+* **Durum:** Kurulum + yeniden başlatma + yeni FPS / donanım imleci / AGDC / SLPC ölçümleri bekleniyor.
