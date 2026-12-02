@@ -55,6 +55,7 @@ Elle tek komut: `sudo bash scripts/xegfx-hepsi.sh flip`.
 | 6 | Flip açıkken 0 kare/sn | Her flip'te sayfa başına GuC TLB geçersizleme (5063 istek) ve uyuma | PTE'ler doğrudan yazılıp tek GGTT flush → yama 0003 |
 | 7 | ~30 kare/sn tavan | Flip içinde bir sonraki vblank bekleniyordu | `debug.nvaccel_iop_zc_nowait` → yama 0004 |
 | 8 | Ekran 58.5/60 Hz | GOP panelin 120 Hz zamanlamasını VTOTAL=3840 (2×1920) ile sürüyor | Bkz. aşağıdaki 120 Hz bölümü → yama 0005, 0006 |
+| 9 | 120 Hz açık olsa da akıcı değil, ~25–35 kare/sn | WindowServer her karede GPU'nun bitmesini kendisi bekliyor (`waitUntilCompleted`); plugin'in "kare bitti" işaretleri yalnız NVK (NVIDIA) yolunda vardı | İşaretler Intel'de XGDR istemcisinin 1. seçicisiyle çekirdeğe gider; ekran çevirme ayrı iş parçacığında, GPU bitince yapılır → yama 0007, [`xegfx-akicilik.sh`](../scripts/xegfx-akicilik.sh) (deneysel, onaylı test) |
 
 Teşhis araçları: [`xegfx-ab.sh`](../scripts/xegfx-ab.sh) (flip açık/kapalı kare/sn), [`xegfx-ab2.sh`](../scripts/xegfx-ab2.sh)
 (bekleme açık/kapalı), [`xegfx-flip-teshis.sh`](../scripts/xegfx-flip-teshis.sh) (spindump ile WindowServer yığını),
@@ -100,8 +101,10 @@ taşınmadı).
 
 - Ses: HDA denetleyicisi SOF/DSP modunda (class 0x040100); macOS'ta sürücüsü yok. USB/Bluetooth ses kullanın.
 - Parlaklık: OLED, DPCD AUX ile; henüz bağlanmadı.
-- WindowServer GPU'nun bitmesini kendisi bekliyor (`waitUntilCompleted`): plugin'in yüzey işaretleri yalnız NVK'da var.
-  Kare hızı ~25–35/sn. ArrowWhatever 0009/0026/0037 bunu çözüyor.
+- Kare hızı ~25–35/sn: WindowServer GPU'nun bitmesini kendisi bekliyor. 120 Hz ölçümde 124 Hz çıktı ama bu yüzden akıcı
+  görünmüyor. Yama 0007 (ArrowWhatever 0024/0026 fikri) bu beklemeyi çekirdeğe ve ayrı bir iş parçacığına taşır:
+  `sudo bash scripts/xegfx-akicilik.sh` (kurulum + 1 yeniden başlatma, sonra eski/yeni mod ölçümü ve 20 sn onay).
+  Onaysız yeni mod açılmaz; acil kapatma: `sudo sysctl -w debug.nvaccel_surface_gpu_on=0`.
 - 02:39'da bir kez kernel paniği görüldü (stage 7'den ~15 dk sonra, `machine_switch_context`). Tekrarlanırsa servis kendini kapatır.
 
 ## Lisanslar

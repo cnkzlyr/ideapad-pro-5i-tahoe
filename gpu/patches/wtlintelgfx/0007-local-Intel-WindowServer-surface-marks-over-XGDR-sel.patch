@@ -1,0 +1,241 @@
+From ac6fcac6bbb882bef60a6f084fd088e3e6ef38d6 Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Wed, 2 Dec 2026 15:52:31 -0800
+Subject: [PATCH] local: Intel WindowServer surface marks over XGDR selector 1
+ + asynchronous zero-copy flip worker
+
+WindowServer waited for every composite (waitUntilCompleted) because the plugin's marks only had NVK's surface escape.
+Plugin: on ANV the marks go to XeGfxAccel's XGDR DRM client, selector 1 (surface ID, pending); /Library/GPUBundles/.nvmtl-ws-wait turns it off.
+Accel: selector 1 takes WindowServer's marks (nvSurfMark); an Intel zero-copy flip runs on a thread_call that waits for the
+composite's mark (nvSurfWaitReady, 100 ms max), flips and completes the transaction via signalTransactionInterrupt; a newer
+present replaces a queued one. debug.nvaccel_iop_xe_async (default 1, boot-arg xeasync=0), 3 failed worker flips switch it off.
+The synchronous Intel flip now also waits for the mark. Kill switch: debug.nvaccel_surface_gpu_on=0.
+---
+ kexts/XeGfxAccel/accel/nvrm-accel.cpp | 119 +++++++++++++++++++++++++-
+ plugin/nvmtl_vk.c                     |  30 ++++++-
+ 2 files changed, 147 insertions(+), 2 deletions(-)
+
+diff --git a/kexts/XeGfxAccel/accel/nvrm-accel.cpp b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+index 30fcf9d..2a1483b 100644
+--- a/kexts/XeGfxAccel/accel/nvrm-accel.cpp
++++ b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+@@ -224,6 +224,9 @@ OSDefineMetaClassAndStructors(IOAccelNVRMCarrier, IOService)
+ #ifdef NMX_XEGFX
+ // WindowServer's sandbox lets it open /dev/dri read-only but never ioctl(2) a device node; it may open IOAccel*
+ // user clients. libdrm sends its ioctls here with the minor of its read-only fd, XeGfx checks the caller opened it.
++// local: selector 1 (surface ID, pending) takes WindowServer's composite marks on Intel, where there is no NVK surface
++// escape (the plugin sends them here, like ArrowWhatever 0024/0026). 0 = taken; anything else keeps WindowServer's wait.
++static unsigned nvSurfGpuMarkXe(unsigned int id, bool pending);
+ class IOAccelXeGfxDRMClient : public IOUserClient {
+     OSDeclareDefaultStructors(IOAccelXeGfxDRMClient)
+ public:
+@@ -231,6 +234,10 @@ public:
+     IOReturn externalMethod(uint32_t sel, IOExternalMethodArguments *a, IOExternalMethodDispatch *,
+                             OSObject *, void *) APPLE_KEXT_OVERRIDE {
+         static IOService *res;
++        if (sel == 1) {
++            if (a->scalarInputCount != 2) return kIOReturnBadArgument;
++            return nvSurfGpuMarkXe((unsigned int)a->scalarInput[0], a->scalarInput[1] != 0) == 0 ? kIOReturnSuccess : kIOReturnUnsupported;
++        }
+         if (sel != 0 || a->scalarInputCount != 3 || a->scalarOutputCount != 1) return kIOReturnBadArgument;
+         if (!res) { OSDictionary *m = serviceMatching("XeGfxResident"); if (m) res = waitForMatchingService(m, 1000ULL * 1000 * 1000); }
+         if (!res) return kIOReturnNotAttached;
+@@ -1313,10 +1320,15 @@ IOReturn NVDisplayPipe::validateTransaction(IOAccelDisplayPipeTransaction2 *)
+ }
+ 
+ static bool nvAccelIopAsyncBusy(const void *pipe);
++#ifdef NMX_XEGFX
++static bool nvXeAsyncBusy(const void *pipe);
++#else
++static inline bool nvXeAsyncBusy(const void *) { return false; }
++#endif
+ bool NVDisplayPipe::isTransactionComplete(IOAccelDisplayPipeTransaction2 *)
+ {
+     NVPIPE_CNT(gCntPipeComplete);
+-    return gNvIop != 0 && !nvAccelIopAsyncBusy(this);
++    return gNvIop != 0 && !nvAccelIopAsyncBusy(this) && !nvXeAsyncBusy(this);
+ }
+ 
+ static void nvAccelSurfScanoutSync(IOSurface *s);
+@@ -1325,6 +1337,9 @@ static bool nvAccelIopFlip(IOService *fb, unsigned head, IOSurface *s, void *pip
+ static bool nvSurfWaitReady(unsigned int id);
+ static void nvAccelIopHome(IOService *fb, unsigned head);
+ #ifdef NMX_XEGFX
++static bool nvXeAsyncStart(void *pipe, IOPCIDevice *pci, IOSurface *s, unsigned h, unsigned pitch);
++#endif
++#ifdef NMX_XEGFX
+ // <wtl>
+ // The Intel panel scans out the very buffer a frame is copied into. A word-at-a-time copy took longer than the scan and
+ // ran at any point of it, so the panel showed the top of one frame over the bottom of the last: full-row bands while
+@@ -1624,9 +1639,22 @@ SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_zc_fallback, CTLFLAG_RD | CTLFLAG_LOCK
+ SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_zc_latch_miss, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, &gCntZcLatchMiss, "flips whose address the plane had not taken after 40 ms");
+ SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_zc_restore, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, &gCntZcRestore, "returns to the boot scanout");
+ SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_zc_fail, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, &gCntZcFail, "flips refused by XeGfx or the surface");
++// local: 1 = an Intel zero-copy flip runs on a worker thread that first waits for WindowServer's composite (its surface
++// mark), so WindowServer neither waits for the GPU nor for the flip. Only while the marks are on (nvaccel_surface_gpu_on).
++static int gXeAsync = 1;
++static SInt64 gCntXeAsync, gCntXeAsyncDrop, gCntXeAsyncFail;
++SYSCTL_INT(_debug, OID_AUTO, nvaccel_iop_xe_async, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &gXeAsync, 0,
++           "1 = Intel zero-copy flips run on a worker after the composite's GPU mark; 0 = flip on WindowServer's thread");
++SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_xe_async_flips, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, &gCntXeAsync, "Intel flips done by the worker");
++SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_xe_async_drop, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, &gCntXeAsyncDrop, "frames replaced by a newer one before the worker took them");
++SYSCTL_QUAD(_debug, OID_AUTO, nvaccel_iop_xe_async_fail, CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, &gCntXeAsyncFail, "worker flips that failed (3 in a row switch the worker off)");
+ static void nvXeZcSysctls(void)
+ {
+     int z = 0;
++    if (PE_parse_boot_argn("xeasync", &z, sizeof z)) gXeAsync = z ? 1 : 0;
++    sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_async);       sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_async_flips);
++    sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_async_drop);  sysctl_register_oid(&sysctl__debug_nvaccel_iop_xe_async_fail);
++    z = 0;
+     if (PE_parse_boot_argn("xezcflip", &z, sizeof z)) gIopZc = z ? 1 : 0;
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_zcflip);     sysctl_register_oid(&sysctl__debug_nvaccel_iop_zc_flips);
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_zc_fallback); sysctl_register_oid(&sysctl__debug_nvaccel_iop_zc_latch_miss);
+@@ -1823,6 +1851,11 @@ IOReturn NVDisplayPipe::performTransaction(IOAccelDisplayPipeTransaction2 *txn)
+ #ifdef NMX_XEGFX
+     if (head == 4 && s && !fromRes) {
+         // zero-copy: same size and pitch as the boot scanout, otherwise (or on any refusal) the frame is copied
++        if (gIopZc && pitch == q.pitch && nvXeAsyncStart(this, a->fPCI, s, h, pitch)) {
++            OSAddAtomic64(1, &gCntIopSrcSurf); OSAddAtomic64(1, &gCntIopOk); OSAddAtomic64(1, &gCntIopOkHead[head]);
++            return kIOReturnSuccess;
++        }
++        if (gIopZc && pitch == q.pitch) nvSurfWaitReady(s->getSurfaceID());   // WindowServer may not have waited (marks on)
+         if (gIopZc && pitch == q.pitch && nvAccelXeZcFlip(a->fPCI, s, h, pitch)) {
+             OSAddAtomic64(1, &gCntIopSrcSurf); OSAddAtomic64(1, &gCntIopOk); OSAddAtomic64(1, &gCntIopOkHead[head]);
+             return kIOReturnSuccess;
+@@ -2048,6 +2081,90 @@ static bool nvSurfWaitReady(unsigned int id)
+ }
+ SYSCTL_INT(_debug, OID_AUTO, nvaccel_surface_gpu, CTLFLAG_RD | CTLFLAG_LOCKED, &gSurfGpuOn, 0, "1 = WindowServer swaps wait for GPU completion here (same value as nvaccel_surface_gpu_on)");
+ SYSCTL_INT(_debug, OID_AUTO, nvaccel_surface_gpu_on, CTLFLAG_RW | CTLFLAG_LOCKED, &gSurfGpuOn, 0, "0 = WindowServer waits for its own composites again (the plugin re-asks every second)");
++#ifdef NMX_XEGFX
++// local: WindowServer's composite marks arriving through the XGDR client (selector 1). Same rule as nvSurfGpuEscape:
++// only WindowServer's own marks are taken, so no other process can hold a swap.
++static unsigned nvSurfGpuMarkXe(unsigned int id, bool pending)
++{
++    if (!gSurfGpuOn) return 0x80000002u;   // NVRM_SS_OFF
++    char nm[32] = { 0 };
++    proc_selfname(nm, sizeof nm);
++    if (strcmp(nm, "WindowServer")) return 0x80000002u;   // NVRM_SS_OFF
++    if (id) nvSurfMark(id, pending);
++    return 0;
++}
++extern "C" {
++void _ZN18IOAccelDisplayPipe26signalTransactionInterruptEPv(void *pipe, void *arg);
++struct thread_call *thread_call_allocate(void (*func)(void *, void *), void *param0);
++int thread_call_enter(struct thread_call *call);
++}
++// local: the Intel flip worker. WindowServer's present returns at once; the worker waits for the composite's GPU mark
++// (nvSurfWaitReady, at most 100 ms), points the plane at the frame (nvAccelXeZcFlip) and completes the transaction
++// through signalTransactionInterrupt. A present arriving while a flip is in flight replaces the queued one (the older
++// frame is dropped, the newest is shown), so WindowServer is never held by the GPU or the panel.
++struct NVXeAsync { void *pipe; IOPCIDevice *pci; IOSurface *s; unsigned h, pitch; IOSurface *next; unsigned nh, npitch;
++                   volatile SInt32 busy; struct thread_call *call; };
++static NVXeAsync gXeAs;
++static IOLock *gXeAsLock;
++static SInt32 gXeAsyncFailRun;
++static bool nvXeAsyncBusy(const void *pipe)
++{
++    return gXeAs.pipe == pipe && __atomic_load_n(&gXeAs.busy, __ATOMIC_ACQUIRE);
++}
++static void nvXeAsyncRun(void *, void *)
++{
++    NVXeAsync *e = &gXeAs;
++    IOSurface *s = e->s; unsigned h = e->h, pitch = e->pitch;
++    e->s = nullptr;
++    for (;;) {
++        nvSurfWaitReady(s->getSurfaceID());
++        if (nvAccelXeZcFlip(e->pci, s, h, pitch)) {
++            gXeAsyncFailRun = 0;
++            OSAddAtomic64(1, &gCntXeAsync);
++        } else {
++            OSAddAtomic64(1, &gCntXeAsyncFail);
++            if (++gXeAsyncFailRun >= 3 && gXeAsync) {
++                gXeAsync = 0;
++                ALOG("iop: Intel flip worker: 3 failed flips in a row -- debug.nvaccel_iop_xe_async=0 (flip on WindowServer's thread, copy on refusal)");
++            }
++        }
++        ((OSObject *)s)->release();
++        IOSurface *queued = nullptr;
++        IOLockLock(gXeAsLock);
++        queued = e->next; e->next = nullptr;
++        if (queued) { h = e->nh; pitch = e->npitch; }
++        else __atomic_store_n(&e->busy, 0, __ATOMIC_RELEASE);
++        IOLockUnlock(gXeAsLock);
++        _ZN18IOAccelDisplayPipe26signalTransactionInterruptEPv(e->pipe, nullptr);
++        if (!queued) break;
++        s = queued;
++    }
++}
++static bool nvXeAsyncStart(void *pipe, IOPCIDevice *pci, IOSurface *s, unsigned h, unsigned pitch)
++{
++    if (!gXeAsync || !gSurfGpuOn || !pipe || !pci || !s) return false;
++    NVXeAsync *e = &gXeAs;
++    if (!gXeAsLock) { IOLock *l = IOLockAlloc(); if (l && !OSCompareAndSwapPtr(nullptr, l, (void *volatile *)&gXeAsLock)) IOLockFree(l); }
++    if (!gXeAsLock) return false;
++    if (!e->call) e->call = thread_call_allocate(nvXeAsyncRun, e);
++    if (!e->call) return false;
++    ((OSObject *)s)->retain();
++    IOLockLock(gXeAsLock);
++    if (__atomic_load_n(&e->busy, __ATOMIC_ACQUIRE)) {
++        if (e->pipe != pipe) { IOLockUnlock(gXeAsLock); ((OSObject *)s)->release(); return false; }
++        IOSurface *old = e->next;
++        e->next = s; e->nh = h; e->npitch = pitch;
++        IOLockUnlock(gXeAsLock);
++        if (old) { OSAddAtomic64(1, &gCntXeAsyncDrop); ((OSObject *)old)->release(); }
++        return true;
++    }
++    e->pipe = pipe; e->pci = pci; e->s = s; e->h = h; e->pitch = pitch;
++    __atomic_store_n(&e->busy, 1, __ATOMIC_RELEASE);
++    IOLockUnlock(gXeAsLock);
++    thread_call_enter(e->call);
++    return true;
++}
++#endif
+ NVACCEL_CNT(nvaccel_surface_gpu_marks,    gCntSurfMarks,    "pending/ready marks from WindowServer");
+ NVACCEL_CNT(nvaccel_surface_gpu_waits,    gCntSurfWaits,    "swaps that waited here for their composite to finish");
+ NVACCEL_CNT(nvaccel_surface_gpu_timeouts, gCntSurfTimeouts, "swaps whose composite did not finish within 100 ms");
+diff --git a/plugin/nvmtl_vk.c b/plugin/nvmtl_vk.c
+index 8a7accc..d7d90cb 100644
+--- a/plugin/nvmtl_vk.c
++++ b/plugin/nvmtl_vk.c
+@@ -2035,9 +2035,37 @@ int nvmtl_vk_surface_dirty(uint32_t surfaceID, uint32_t plane) { return nvmtl_vk
+    that publishes NVAccelSurfaceWait is asked): 0 marked, 1 the lock was taken, -1 refused */
+ int nvmtl_vk_surface_dirty_try(uint32_t surfaceID, uint32_t plane) { return nvmtl_vk_surface_mark_newest(surfaceID, plane, 0x40000000u); }
+ // WindowServer completion mark (NVAccel nvSurfGpuEscape), on NVK's surface escape: 0 = the kernel took it
++/* local: on Intel (ANV) there is no NVK surface escape. The marks go to XeGfxAccel's DRM client instead (the 'XGDR'
++   user client WindowServer's libdrm already opens), selector 1 (surface ID, pending), as in ArrowWhatever 0026.
++   An accelerator without the selector answers an error and WindowServer keeps waiting for its own composites.
++   Off: /Library/GPUBundles/.nvmtl-ws-wait (read once per process). */
++static io_connect_t g_xe_mark_conn;
++static int g_xe_mark_state = -1;   /* 1 open, -1 unavailable */
++static pthread_once_t g_xe_mark_once = PTHREAD_ONCE_INIT;
++static void nvmtl_xe_mark_open(void)
++{
++    {
++        if (access("/Library/GPUBundles/.nvmtl-ws-wait", F_OK) != 0) {
++            io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("NMXAccel"));
++            if (!s) s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("NVAccel"));
++            if (s) {
++                if (IOServiceOpen(s, mach_task_self(), 0x58474452u /* 'XGDR' */, &g_xe_mark_conn) == KERN_SUCCESS) g_xe_mark_state = 1;
++                IOObjectRelease(s);
++            }
++        }
++        nvlog("WindowServer surface marks over XGDR selector 1: %s", g_xe_mark_state == 1 ? "client open" : "unavailable");
++    }
++}
++static uint32_t nvmtl_xe_surface_mark(uint32_t surfaceID, int pending)
++{
++    pthread_once(&g_xe_mark_once, nvmtl_xe_mark_open);
++    if (g_xe_mark_state != 1) return 0x80000002u;
++    uint64_t in[2] = { surfaceID, pending ? 1u : 0u };
++    return IOConnectCallScalarMethod(g_xe_mark_conn, 1, in, 2, NULL, NULL) == KERN_SUCCESS ? 0u : 0x80000002u;
++}
+ uint32_t nvmtl_vk_surface_gpu_mark(uint32_t surfaceID, int pending)
+ {
+-    if (!pnvk_surface_dirty || !g_dev) return 0x80000002u;
++    if (!pnvk_surface_dirty || !g_dev) return nvmtl_xe_surface_mark(surfaceID, pending);
+     return pnvk_surface_dirty(g_dev, surfaceID, 0x80000000u | (pending ? 1u : 0u));
+ }
+ /* 1 when NVAccel publishes NVAccelSurfaceWait: its page-off waits for a surface WindowServer's GPU is still writing */
+-- 
+2.50.1 (Apple Git-155)
+

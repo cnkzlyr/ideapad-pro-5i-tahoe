@@ -43,6 +43,7 @@ Bu depo, **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)** üze
 * [`scripts/xegfx-autostart.sh`](scripts/xegfx-autostart.sh) — O servisin çalıştırdığı script (aşamalar, arming, flip, panik/döngü koruması)
 * [`scripts/xegfx-hepsi.sh`](scripts/xegfx-hepsi.sh) — Tek komutla elle devreye alma (`flip` ile zero-copy flip)
 * [`scripts/xegfx-120hz.sh`](scripts/xegfx-120hz.sh) — 120 Hz (deneysel): sürücüyü kurar, 20 sn onaylı test, onaysız kendiliğinden 60 Hz'e döner
+* [`scripts/xegfx-akicilik.sh`](scripts/xegfx-akicilik.sh) — Kare/sn darboğazı (deneysel): WindowServer GPU'yu beklemez, ekran çevirme ayrı iş parçacığında; eski/yeni mod ölçümü + 20 sn onay
 * [`scripts/5-xegfx-test.sh`](scripts/5-xegfx-test.sh), [`scripts/6-xegfx-arm.sh`](scripts/6-xegfx-arm.sh) — Aşama 1-7 testi ve WindowServer arming
 * [`scripts/6a-plugin-guncelle.sh`](scripts/6a-plugin-guncelle.sh), [`scripts/6b-zcflip-kur.sh`](scripts/6b-zcflip-kur.sh) — Metal plugin güncellemesi ve zero-copy flip sürücüsü kurulumu
 * Teşhis: [`xegfx-ab.sh`](scripts/xegfx-ab.sh), [`xegfx-ab2.sh`](scripts/xegfx-ab2.sh), [`xegfx-flip-teshis.sh`](scripts/xegfx-flip-teshis.sh), [`xegfx-hz-teshis.sh`](scripts/xegfx-hz-teshis.sh)

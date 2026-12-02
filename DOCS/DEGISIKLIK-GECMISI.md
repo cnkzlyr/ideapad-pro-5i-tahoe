@@ -44,6 +44,7 @@ Bu son hal bugün kullanılan config'tir (sonraki `oncesi-touchpad`, `oncesi-xeg
 | IntelFB VBL periyodu ölçüme göre uyarlanır (takılma) | `gpu/patches/xegfxintelfb/0001` |
 | Açılışta otomatik GPU (LaunchDaemon, panik/döngü korumalı) | `scripts/xegfx-autostart.sh`, `scripts/xegfx-otomatik.sh` |
 | 120 Hz (deneysel): VTOTAL ve VRR zamanlama üreteci | `gpu/patches/wtlintelgfx/0005–0006`, `scripts/xegfx-120hz.sh` |
+| Kare/sn darboğazı: WindowServer'ın GPU beklemesi çekirdeğe ve ayrı iş parçacığına taşındı (deneysel) | `gpu/patches/wtlintelgfx/0007`, `scripts/xegfx-akicilik.sh` |
 | Hazır derlenmiş sürücüler + internetsiz kurulum | `gpu/binaries`, `gpu/kur-offline.sh`, [`OFFLINE-KURULUM.md`](OFFLINE-KURULUM.md) |
 | EFI depoya eklendi (SMBIOS silinmiş) | `EFI/` |
 
