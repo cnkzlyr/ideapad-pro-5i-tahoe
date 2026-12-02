@@ -30,14 +30,20 @@ Bu depo, **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)** üze
 * [`scripts/4-xegfx-hazirla.sh`](scripts/4-xegfx-hazirla.sh) — `WTLIntelGfx` ön kontrol ve kaynak klonlama
 * [`scripts/5-grafik-kur.sh`](scripts/5-grafik-kur.sh) — `8086:7D51` için durum kontrollü ve kaldığı yerden devam eden tam `WTLIntelGfx / XeGfx` Metal grafik kurucusu
 * [`scripts/6-touchpad-duzelt.sh`](scripts/6-touchpad-duzelt.sh) — Arrow Lake-H I2C kontrolcüleri (`8086:7778-777B`, `7750-7751`) için `ArrowLakeHI2C.kext` + `VoodooI2C` eşlemesi
+* [`scripts/7-durum-tamir-rapor.sh`](scripts/7-durum-tamir-rapor.sh) — Mevcut durumu analiz edip Masaüstü'ne `tahoe-rapor-once.txt` yazar, eksikleri otomatik kurar/tamirler ve reboot etmeden `tahoe-rapor-sonra.txt` üretir
 * [`scripts/coz-recovery.sh`](scripts/coz-recovery.sh) — Recovery Terminal üzerinden `Setup Assistant` siyah ekranını atlama scripti
 
 ---
 
 ## Hızlı Başlangıç (macOS Terminal'de Tek Komutla Çalıştır)
 
-macOS'te **Terminal**'i aç (`Cmd + Space` → `Terminal`) ve aşağıdakini yapıştır:
+### Tek Script ile Tam Kontrol + Eksikleri Otomatik Tamamlama + Log (Reboot Etmez)
+```sh
+curl -fsSLO https://raw.githubusercontent.com/cnkzlyr/ideapad-pro-5i-tahoe/main/scripts/7-durum-tamir-rapor.sh && chmod +x 7-durum-tamir-rapor.sh && bash 7-durum-tamir-rapor.sh
+```
+Bu script Masaüstü'ne **`tahoe-rapor-once.txt`** ve **`tahoe-rapor-sonra.txt`** dosyalarını oluşturur.
 
+### Manuel Kurulum / İndirme
 ```sh
 mkdir -p ~/tahoe-setup && curl -sL https://github.com/cnkzlyr/ideapad-pro-5i-tahoe/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C ~/tahoe-setup && cd ~/tahoe-setup && chmod +x scripts/*.sh
 ```

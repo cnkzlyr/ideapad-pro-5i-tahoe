@@ -418,16 +418,35 @@ sudo tee /usr/local/bin/xegfx-aktif-et.sh >/dev/null <<'ACTIVATE'
 #!/bin/bash
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "sudo ile calistirin: sudo /usr/local/bin/xegfx-aktif-et.sh"; exit 1; }
-echo "→ XeGfx yukleniyor..."
+echo "→ [1/6] XeGfx kext yukleniyor..."
 kmutil load -b org.watchthelight.XeGfx || true
+sysctl -w debug.xegfx_wdog=30 >/dev/null 2>&1 || true
+
+echo "→ [2/6] XeGfx asama 1-4 (probe, bus, i915/GuC)..."
+sysctl -w debug.xegfx_stage=4
+echo "   results: $(sysctl -n debug.xegfx_results 2>/dev/null || echo yok)"
+
+echo "→ [3/6] XeGfx asama 5-6 (engine exec & store)..."
+sysctl -w debug.xegfx_stage=6
+
+echo "→ [4/6] XeGfx asama 7 (Metal accelerator claim)..."
 sysctl -w debug.xegfx_stage=7
+
+echo "→ [5/6] XeGfxAccel & XeGfxAGDC bekleniyor..."
+for _ in 1 2 3 4 5 6; do
+  sysctl debug.nvaccelfb >/dev/null 2>&1 && break
+  sleep 1
+done
+
 sysctl -w debug.xegfx_agdc=1
+sleep 1
 sysctl -w debug.xegfx_agdc_k5=1
 sysctl -w debug.nvaccelfb=1
 sysctl -w debug.nvaccelfb=3
 sysctl -w debug.nvaccel_iop=1
 nvram 7C436110-AB2A-4BBB-A880-FE41995C9F82:xeintelfb-starts=%00 2>/dev/null || true
-echo "✓ Metal GPU hazir! Seffafliklar aciliyor ve WindowServer yeniden baslatiliyor (giris ekrani gelecek)..."
+
+echo "✓ [6/6] Metal GPU hazir! Seffafliklar aciliyor ve WindowServer yeniden baslatiliyor (giris ekrani gelecek)..."
 if [ -n "${SUDO_USER:-}" ]; then
   sudo -u "$SUDO_USER" defaults write -g com.apple.SwiftUI.DisableSolarium -bool NO || true
   sudo -u "$SUDO_USER" defaults write com.apple.universalaccess reduceTransparency -bool NO || true
