@@ -1,0 +1,278 @@
+From 1b680ccc4f5c9e579828bc7ecd85ff9e42e8a30d Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Wed, 2 Dec 2026 16:02:28 +0000
+Subject: [PATCH] local: numbered per-CB surface marks (XGDR selector 13) to
+ eliminate overlapping-CB 100ms stalls
+
+---
+ kexts/XeGfxAccel/accel/nvrm-accel.cpp | 148 ++++++++++++++++++++------
+ 1 file changed, 117 insertions(+), 31 deletions(-)
+
+diff --git a/kexts/XeGfxAccel/accel/nvrm-accel.cpp b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+index e53dd69..eaacc2d 100644
+--- a/kexts/XeGfxAccel/accel/nvrm-accel.cpp
++++ b/kexts/XeGfxAccel/accel/nvrm-accel.cpp
+@@ -227,6 +227,7 @@ OSDefineMetaClassAndStructors(IOAccelNVRMCarrier, IOService)
+ // local: selector 1 (surface ID, pending) takes WindowServer's composite marks on Intel, where there is no NVK surface
+ // escape (the plugin sends them here, like ArrowWhatever 0024/0026). 0 = taken; anything else keeps WindowServer's wait.
+ static unsigned nvSurfGpuMarkXe(unsigned int id, bool pending);
++static unsigned nvSurfGpuMarkXeSeq(unsigned int id, unsigned int op, unsigned int seq, unsigned int *seqOut);
+ class IOAccelXeGfxDRMClient : public IOUserClient {
+     OSDeclareDefaultStructors(IOAccelXeGfxDRMClient)
+ public:
+@@ -238,6 +239,17 @@ public:
+             if (a->scalarInputCount != 2) return kIOReturnBadArgument;
+             return nvSurfGpuMarkXe((unsigned int)a->scalarInput[0], a->scalarInput[1] != 0) == 0 ? kIOReturnSuccess : kIOReturnUnsupported;
+         }
++        if (sel == 13) {
++            // local: numbered per-CB surface marks (ArrowWhatever 0036/0037).
++            // in[0]=surfaceID, in[1]=op (1=mark, 0=release), in[2]=flags, in[3]=seq; out[0]=status, out[1]=assigned seq
++            if (a->scalarInputCount != 4 || a->scalarOutputCount < 2) return kIOReturnBadArgument;
++            unsigned int outSeq = 0;
++            if (nvSurfGpuMarkXeSeq((unsigned int)a->scalarInput[0], (unsigned int)a->scalarInput[1],
++                                   (unsigned int)a->scalarInput[3], &outSeq) != 0) return kIOReturnUnsupported;
++            a->scalarOutput[0] = 0;
++            a->scalarOutput[1] = outSeq;
++            return kIOReturnSuccess;
++        }
+         if (sel != 0 || a->scalarInputCount != 3 || a->scalarOutputCount != 1) return kIOReturnBadArgument;
+         if (!res) { OSDictionary *m = serviceMatching("XeGfxResident"); if (m) res = waitForMatchingService(m, 1000ULL * 1000 * 1000); }
+         if (!res) return kIOReturnNotAttached;
+@@ -2147,11 +2159,11 @@ static int    gIopAsync = 1;
+  * 0 while this is on; the plugin keeps WindowServer's own wait when it answers anything else.
+  */
+ static int gSurfGpuOn = 1;
+-static SInt64 gCntSurfMarks, gCntSurfWaits, gCntSurfTimeouts;
++static SInt64 gCntSurfMarks, gCntSurfSeqMarks, gCntSurfWaits, gCntSurfTimeouts;
+ static int gSurfWaitMaxUs;
+-static const unsigned kSurfGpuWaitMs = 100;   // a GPU that has not finished a composite in 100 ms is hung; flip anyway
++static const unsigned kSurfGpuWaitMs = 200;   // a GPU that has not finished a composite in 200 ms is hung; flip anyway
+ struct NVSurfPending { unsigned int id; unsigned int seq; };
+-static NVSurfPending gSurfPend[32];
++static NVSurfPending gSurfPend[64];
+ static unsigned int gSurfPendSeq;
+ static IOLock *gSurfPendLock;
+ static IOLock *nvSurfLock()
+@@ -2159,28 +2171,75 @@ static IOLock *nvSurfLock()
+     if (!gSurfPendLock) { IOLock *l = IOLockAlloc(); if (l && !OSCompareAndSwapPtr(nullptr, l, (void *volatile *)&gSurfPendLock)) IOLockFree(l); }
+     return gSurfPendLock;
+ }
+-static void nvSurfMark(unsigned int id, bool pending)
++static inline unsigned int nvSurfNextSeq()
++{
++    unsigned int s = ++gSurfPendSeq;
++    if (!s) s = ++gSurfPendSeq;   // never hand out 0 (0 means unnumbered/none)
++    return s;
++}
++static unsigned int nvSurfMarkSeq(unsigned int id, bool pending, unsigned int relSeq)
+ {
+     IOLock *l = nvSurfLock();
+-    if (!l || !id) return;
++    if (!l || !id) return 0;
++    unsigned int assigned = 0;
+     IOLockLock(l);
+-    unsigned slot = 32, oldest = 0;
+-    for (unsigned i = 0; i < 32; i++) {
+-        if (gSurfPend[i].id == id) { slot = i; break; }
+-        if (slot == 32 && !gSurfPend[i].id) slot = i;
+-        if (gSurfPend[i].seq < gSurfPend[oldest].seq) oldest = i;
+-    }
+     if (pending) {
+-        if (slot == 32) slot = oldest;   // 32 surfaces in flight at once is not a compositor; the oldest mark goes
+-        gSurfPend[slot].id = id; gSurfPend[slot].seq = ++gSurfPendSeq;
+-    } else if (slot < 32 && gSurfPend[slot].id == id) {
+-        gSurfPend[slot].id = 0;
+-        IOLockWakeup(l, gSurfPend, false);
++        unsigned slot = 64, oldest = 0;
++        for (unsigned i = 0; i < 64; i++) {
++            if (!gSurfPend[i].id) { slot = i; break; }
++            if ((int32_t)(gSurfPend[i].seq - gSurfPend[oldest].seq) < 0) oldest = i;
++        }
++        if (slot == 64) slot = oldest;
++        assigned = nvSurfNextSeq();
++        gSurfPend[slot].id = id;
++        gSurfPend[slot].seq = assigned;
++    } else {
++        bool cleared = false;
++        for (unsigned i = 0; i < 64; i++) {
++            if (gSurfPend[i].id == id && (!relSeq || gSurfPend[i].seq == relSeq)) {
++                gSurfPend[i].id = 0; gSurfPend[i].seq = 0; cleared = true;
++                if (relSeq) break;
++            }
++        }
++        if (cleared) IOLockWakeup(l, gSurfPend, false);
+     }
+     IOLockUnlock(l);
+     OSAddAtomic64(1, &gCntSurfMarks);
++    return assigned;
++}
++static void nvSurfMark(unsigned int id, bool pending)
++{
++    if (pending) {
++        IOLock *l = nvSurfLock();
++        if (!l || !id) return;
++        IOLockLock(l);
++        unsigned slot = 64, oldest = 0;
++        for (unsigned i = 0; i < 64; i++) {
++            if (gSurfPend[i].id == id) { slot = i; break; }
++            if (slot == 64 && !gSurfPend[i].id) slot = i;
++            if ((int32_t)(gSurfPend[i].seq - gSurfPend[oldest].seq) < 0) oldest = i;
++        }
++        if (slot == 64) slot = oldest;
++        gSurfPend[slot].id = id; gSurfPend[slot].seq = nvSurfNextSeq();
++        IOLockUnlock(l);
++        OSAddAtomic64(1, &gCntSurfMarks);
++    } else {
++        (void)nvSurfMarkSeq(id, false, 0);
++    }
+ }
+-static bool nvSurfWaitReady(unsigned int id)
++static unsigned int nvSurfLatestSeq(unsigned int id)
++{
++    IOLock *l = gSurfPendLock;
++    if (!l || !id || !gSurfGpuOn) return 0;
++    unsigned int best = 0;
++    IOLockLock(l);
++    for (unsigned i = 0; i < 64; i++) {
++        if (gSurfPend[i].id == id && (!best || (int32_t)(gSurfPend[i].seq - best) > 0)) best = gSurfPend[i].seq;
++    }
++    IOLockUnlock(l);
++    return best;
++}
++static bool nvSurfWaitReadySeq(unsigned int id, unsigned int maxSeq)
+ {
+     IOLock *l = gSurfPendLock;
+     if (!l || !id || !gSurfGpuOn) return true;   // switched off: marks left from before never hold a swap
+@@ -2189,10 +2248,19 @@ static bool nvSurfWaitReady(unsigned int id)
+     bool waited = false, ready = true;
+     IOLockLock(l);
+     for (;;) {
+-        unsigned i = 0;
+-        while (i < 32 && gSurfPend[i].id != id) i++;
+-        if (i == 32) break;
+-        if (mach_absolute_time() >= deadline) { gSurfPend[i].id = 0; ready = false; break; }
++        unsigned found = 64;
++        for (unsigned i = 0; i < 64; i++) {
++            if (gSurfPend[i].id == id && (!maxSeq || (int32_t)(gSurfPend[i].seq - maxSeq) <= 0)) { found = i; break; }
++        }
++        if (found == 64) break;
++        if (mach_absolute_time() >= deadline) {
++            for (unsigned i = 0; i < 64; i++) {
++                if (gSurfPend[i].id == id && (!maxSeq || (int32_t)(gSurfPend[i].seq - maxSeq) <= 0)) {
++                    gSurfPend[i].id = 0; gSurfPend[i].seq = 0;
++                }
++            }
++            ready = false; break;
++        }
+         waited = true;
+         IOLockSleepDeadline(l, gSurfPend, deadline, THREAD_UNINT);
+     }
+@@ -2204,6 +2272,7 @@ static bool nvSurfWaitReady(unsigned int id)
+     }
+     return ready;
+ }
++static bool nvSurfWaitReady(unsigned int id) { return nvSurfWaitReadySeq(id, 0); }
+ SYSCTL_INT(_debug, OID_AUTO, nvaccel_surface_gpu, CTLFLAG_RD | CTLFLAG_LOCKED, &gSurfGpuOn, 0, "1 = WindowServer swaps wait for GPU completion here (same value as nvaccel_surface_gpu_on)");
+ SYSCTL_INT(_debug, OID_AUTO, nvaccel_surface_gpu_on, CTLFLAG_RW | CTLFLAG_LOCKED, &gSurfGpuOn, 0, "0 = WindowServer waits for its own composites again (the plugin re-asks every second)");
+ #ifdef NMX_XEGFX
+@@ -2218,16 +2287,30 @@ static unsigned nvSurfGpuMarkXe(unsigned int id, bool pending)
+     if (id) nvSurfMark(id, pending);
+     return 0;
+ }
++static unsigned nvSurfGpuMarkXeSeq(unsigned int id, unsigned int op, unsigned int seq, unsigned int *seqOut)
++{
++    if (seqOut) *seqOut = 0;
++    if (!gSurfGpuOn) return 0x80000002u;
++    char nm[32] = { 0 };
++    proc_selfname(nm, sizeof nm);
++    if (strcmp(nm, "WindowServer")) return 0x80000002u;
++    if (id) {
++        const unsigned int assigned = nvSurfMarkSeq(id, op != 0, seq);
++        if (seqOut) *seqOut = assigned;
++        OSAddAtomic64(1, &gCntSurfSeqMarks);
++    }
++    return 0;
++}
+ extern "C" {
+ void _ZN18IOAccelDisplayPipe26signalTransactionInterruptEPv(void *pipe, void *arg);
+ struct thread_call *thread_call_allocate(void (*func)(void *, void *), void *param0);
+ int thread_call_enter(struct thread_call *call);
+ }
+ // local: the Intel flip worker. WindowServer's present returns at once; the worker waits for the composite's GPU mark
+-// (nvSurfWaitReady, at most 100 ms), points the plane at the frame (nvAccelXeZcFlip) and completes the transaction
+-// through signalTransactionInterrupt. A present arriving while a flip is in flight replaces the queued one (the older
+-// frame is dropped, the newest is shown), so WindowServer is never held by the GPU or the panel.
+-struct NVXeAsync { void *pipe; IOPCIDevice *pci; IOSurface *s; unsigned h, pitch; IOSurface *next; unsigned nh, npitch;
++// (nvSurfWaitReadySeq, waiting only for CBs committed before this transaction), points the plane at the frame
++// (nvAccelXeZcFlip) and completes the transaction through signalTransactionInterrupt.
++struct NVXeAsync { void *pipe; IOPCIDevice *pci; IOSurface *s; unsigned h, pitch; unsigned int seq;
++                   IOSurface *next; unsigned nh, npitch; unsigned int nseq;
+                    volatile SInt32 busy; struct thread_call *call; };
+ static NVXeAsync gXeAs;
+ static IOLock *gXeAsLock;
+@@ -2301,12 +2384,12 @@ static void nvXeAsyncRun(void *, void *)
+ {
+     static uint64_t lastDoneAbs;
+     NVXeAsync *e = &gXeAs;
+-    IOSurface *s = e->s; unsigned h = e->h, pitch = e->pitch;
++    IOSurface *s = e->s; unsigned h = e->h, pitch = e->pitch; unsigned int seq = e->seq;
+     e->s = nullptr;
+     for (;;) {
+         const uint32_t sid = (uint32_t)s->getSurfaceID();
+         const uint64_t t0 = mach_absolute_time();
+-        nvSurfWaitReady(sid);
++        nvSurfWaitReadySeq(sid, seq);
+         const uint64_t t1 = mach_absolute_time();
+         const uint64_t markUs = nvXeUs(t0);
+         if (gXeBoostUs > 0 && markUs >= (uint64_t)gXeBoostUs) {
+@@ -2345,7 +2428,7 @@ static void nvXeAsyncRun(void *, void *)
+         IOSurface *queued = nullptr;
+         IOLockLock(gXeAsLock);
+         queued = e->next; e->next = nullptr;
+-        if (queued) { h = e->nh; pitch = e->npitch; }
++        if (queued) { h = e->nh; pitch = e->npitch; seq = e->nseq; }
+         else __atomic_store_n(&e->busy, 0, __ATOMIC_RELEASE);
+         IOLockUnlock(gXeAsLock);
+         _ZN18IOAccelDisplayPipe26signalTransactionInterruptEPv(e->pipe, nullptr);
+@@ -2361,17 +2444,18 @@ static bool nvXeAsyncStart(void *pipe, IOPCIDevice *pci, IOSurface *s, unsigned
+     if (!gXeAsLock) return false;
+     if (!e->call) e->call = thread_call_allocate(nvXeAsyncRun, e);
+     if (!e->call) return false;
++    const unsigned int seq = nvSurfLatestSeq((unsigned int)s->getSurfaceID());
+     ((OSObject *)s)->retain();
+     IOLockLock(gXeAsLock);
+     if (__atomic_load_n(&e->busy, __ATOMIC_ACQUIRE)) {
+         if (e->pipe != pipe) { IOLockUnlock(gXeAsLock); ((OSObject *)s)->release(); return false; }
+         IOSurface *old = e->next;
+-        e->next = s; e->nh = h; e->npitch = pitch;
++        e->next = s; e->nh = h; e->npitch = pitch; e->nseq = seq;
+         IOLockUnlock(gXeAsLock);
+         if (old) { OSAddAtomic64(1, &gCntXeAsyncDrop); ((OSObject *)old)->release(); }
+         return true;
+     }
+-    e->pipe = pipe; e->pci = pci; e->s = s; e->h = h; e->pitch = pitch;
++    e->pipe = pipe; e->pci = pci; e->s = s; e->h = h; e->pitch = pitch; e->seq = seq;
+     __atomic_store_n(&e->busy, 1, __ATOMIC_RELEASE);
+     IOLockUnlock(gXeAsLock);
+     thread_call_enter(e->call);
+@@ -2379,6 +2463,7 @@ static bool nvXeAsyncStart(void *pipe, IOPCIDevice *pci, IOSurface *s, unsigned
+ }
+ #endif
+ NVACCEL_CNT(nvaccel_surface_gpu_marks,    gCntSurfMarks,    "pending/ready marks from WindowServer");
++NVACCEL_CNT(nvaccel_surface_gpu_seq_marks, gCntSurfSeqMarks, "numbered per-CB marks from WindowServer (selector 13)");
+ NVACCEL_CNT(nvaccel_surface_gpu_waits,    gCntSurfWaits,    "swaps that waited here for their composite to finish");
+ NVACCEL_CNT(nvaccel_surface_gpu_timeouts, gCntSurfTimeouts, "swaps whose composite did not finish within 100 ms");
+ SYSCTL_INT(_debug, OID_AUTO, nvaccel_surface_gpu_wait_max_us, CTLFLAG_RD | CTLFLAG_LOCKED, &gSurfWaitMaxUs, 0, "longest swap wait for a composite, us");
+@@ -2439,7 +2524,8 @@ static void nvaccelInstallSysctl(void)
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_async);      sysctl_register_oid(&sysctl__debug_nvaccel_iop_async_flips);
+     { extern struct sysctl_oid sysctl__debug_nvaccel_svdiag; sysctl_register_oid(&sysctl__debug_nvaccel_svdiag); }
+     sysctl_register_oid(&sysctl__debug_nvaccel_surface_gpu);    sysctl_register_oid(&sysctl__debug_nvaccel_surface_gpu_on);
+-    sysctl_register_oid(&sysctl__debug_nvaccel_surface_gpu_marks); sysctl_register_oid(&sysctl__debug_nvaccel_surface_gpu_waits);
++    sysctl_register_oid(&sysctl__debug_nvaccel_surface_gpu_marks); sysctl_register_oid(&sysctl__debug_nvaccel_surface_gpu_seq_marks);
++    sysctl_register_oid(&sysctl__debug_nvaccel_surface_gpu_waits);
+     sysctl_register_oid(&sysctl__debug_nvaccel_surface_gpu_timeouts); sysctl_register_oid(&sysctl__debug_nvaccel_surface_gpu_wait_max_us);
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_async_refused); sysctl_register_oid(&sysctl__debug_nvaccel_iop_async_drop);
+     sysctl_register_oid(&sysctl__debug_nvaccel_iop_late);
+-- 
+2.56.1
+

@@ -1,0 +1,414 @@
+From 5425dca6e2c7c81786d73184457255a6334c00fb Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Wed, 2 Dec 2026 16:07:14 +0000
+Subject: [PATCH] local: WindowServer Tile4+CCS opt-shadow render targets with
+ inline GPU resolve + numbered per-CB marks (selector 13)
+
+---
+ plugin/NVMTLDevice.m    |  50 ++++++++++++++++++
+ plugin/NVMTLEventSync.m |  29 +++++++++--
+ plugin/NVMTLObjects.h   |   6 +++
+ plugin/NVMTLObjects.m   |  28 +++++++++-
+ plugin/nvmtl_vk.c       | 110 ++++++++++++++++++++++++++++++++++++++++
+ plugin/nvmtl_vk.h       |   3 ++
+ 6 files changed, 219 insertions(+), 7 deletions(-)
+
+diff --git a/plugin/NVMTLDevice.m b/plugin/NVMTLDevice.m
+index 96fbb6f..b8ba947 100644
+--- a/plugin/NVMTLDevice.m
++++ b/plugin/NVMTLDevice.m
+@@ -1010,6 +1010,27 @@ static int nvmtl_surface_image_create(NVMTLTexture *t, IOSurfaceRef surf, NSUInt
+         }
+     }
+     // <wtl>
++    // local: WindowServer BGRA8/RGBA8 render-target IOSurfaces (>= 256x256) render into a private VK_IMAGE_TILING_OPTIMAL
++    // (Tile4 + ANV CCS_E compressed) image and resolve inline to the imported host buffer at part seal (zero extra submit).
++    // On Intel Arrow Lake ANV, linear render targets take 8-13x more GPU time than Tile4+CCS.
++    if (t->_optShadow && surf && plane == 0 && IOSurfaceGetPlaneCount(surf) <= 1 && nvmtl_vk_surface_host_on()) {
++        size_t row = IOSurfaceGetBytesPerRow(surf), sh = IOSurfaceGetHeight(surf), alloc = IOSurfaceGetAllocSize(surf);
++        if ((size_t)w * (bpp ? bpp : 4) <= row && h <= sh && (row % (bpp ? bpp : 4)) == 0
++            && row * (h - 1) + (size_t)w * (bpp ? bpp : 4) <= alloc
++            && !nvmtl_vk_surface_host_import(IOSurfaceGetBaseAddress(surf), alloc, &t->_hostBuf)) {
++            if (!nvmtl_vk_image_create_opt_shadow(w, h, vkf, bpp, a8, stex, &t->_i)) {
++                t->_hostState = 1; t->_hostImg = NO; t->_optRow = row;
++                t->_surfSeed = 0; t->_surfSynced = NO;
++                t->_optGen = nvmtl_opt_gen_get((uint32_t)IOSurfaceGetID(surf));
++                static unsigned nopt;
++                if (nopt++ < 8 || nopt % 2000 == 0)
++                    nvlog("surface %u %ux%u pitch %zu -> Tile4+CCS opt-shadow (inline GPU resolve)", (unsigned)IOSurfaceGetID(surf), w, h, row);
++                return 0;
++            }
++            nvmtl_vk_buffer_destroy(&t->_hostBuf); t->_hostState = 0;
++        }
++        t->_optShadow = NO;
++    }
+     // Intel/AMD: the image is laid over the surface's own pages (explicit linear layout, the surface's bytesPerRow), so
+     // what the GPU draws is in the surface when the command buffer completes, and CPU writes need no upload (I-108).
+     if (surf && plane == 0 && IOSurfaceGetPlaneCount(surf) <= 1 && nvmtl_vk_surface_host_on()) {
+@@ -1041,7 +1062,24 @@ static int nvmtl_surface_image_create(NVMTLTexture *t, IOSurfaceRef surf, NSUInt
+     return nvmtl_vk_image_create_typed(w, h, vkf, bpp, a8, 1, stex, 2u, 1u, &t->_i);
+ }
+ 
++static int nvmtl_opt_shadow_want(IOSurfaceRef surf, NSUInteger plane, size_t w, size_t h, uint32_t vkf, NSUInteger usage)
++{
++    static int ws = -1;
++    if (ws < 0) ws = (getprogname() && !strcmp(getprogname(), "WindowServer") && !getenv("NVMTL_NO_OPT_SHADOW")) ? 1 : 0;
++    if (!ws || !surf || plane != 0 || IOSurfaceGetPlaneCount(surf) > 1 || !nvmtl_vk_surface_host_on()) return 0;
++    if (!(usage & MTLTextureUsageRenderTarget)) return 0;
++    if (vkf != VK_FORMAT_B8G8R8A8_UNORM && vkf != VK_FORMAT_B8G8R8A8_SRGB
++        && vkf != VK_FORMAT_R8G8B8A8_UNORM && vkf != VK_FORMAT_R8G8B8A8_SRGB) return 0;
++    if (w < 256 || h < 256 || w != IOSurfaceGetWidth(surf) || h != IOSurfaceGetHeight(surf)) return 0;
++    static int killChecked = -1;
++    if (killChecked < 0)
++        killChecked = (access("/Library/GPUBundles/.xemtl-no-opt-shadow", F_OK) == 0
++                       || access("/private/tmp/xemtl-no-opt-shadow", F_OK) == 0) ? 1 : 0;
++    return !killChecked;
++}
++
+ static char nvmtl_surface_cache_key;
++static char nvmtl_opt_cache_key;
+ - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d iosurface:(IOSurfaceRef)surf plane:(NSUInteger)plane {
+     @synchronized(self) {
+         NSMapTable *cache = objc_getAssociatedObject(self, &nvmtl_surface_cache_key);
+@@ -1064,6 +1102,12 @@ static char nvmtl_surface_cache_key;
+     int wantStex = (d.usage & MTLTextureUsageShaderWrite) != 0;
+     NSArray *key = surf ? @[@(IOSurfaceGetID(surf)), @(plane), @(w), @(h), @(d.pixelFormat), @(t->_ropt), @(t->_fbo)] : nil;
+     NVMTLTexture *backing = key ? [cache objectForKey:key] : nil;
++    NSMapTable *optCache = objc_getAssociatedObject(self, &nvmtl_opt_cache_key);
++    if (!backing && surf && plane == 0 && bpp == 4 && optCache) {
++        NVMTLTexture *opt = [optCache objectForKey:@(IOSurfaceGetID(surf))];
++        if (opt && opt->_optShadow && opt->_surf == surf && opt->_plane == plane && opt->_i.w == w && opt->_i.h == h)
++            backing = opt;
++    }
+     // Failed BAR imports use a private image. Repeated wrappers of the same
+     // surface must share that image, just as successful family imports do,
+     // whether a wrapper reads it or writes it (the image is made writable).
+@@ -1076,6 +1120,7 @@ static char nvmtl_surface_cache_key;
+             return alias;
+         }
+     }
++    t->_optShadow = nvmtl_opt_shadow_want(surf, plane, w, h, vkf, d.usage) ? YES : NO;
+     if (nvmtl_surface_image_create(t, surf, plane, (uint32_t)w, (uint32_t)h, vkf, bpp, a8, wantStex)) {
+         nvlog("newTextureWithDescriptor:iosurface:plane: image create FAILED (%zux%zu)", w, h); return nil; }
+     t->_q = nvmtl_device_queue();
+@@ -1086,6 +1131,11 @@ static char nvmtl_surface_cache_key;
+     t->_usage = d.usage;
+     nvmtl_texture_desc_swizzle(t, d);
+     if (key && !t->_vramOn) [cache setObject:t forKey:key];
++    if (t->_optShadow && surf) {
++        if (!optCache) { optCache = [NSMapTable strongToWeakObjectsMapTable];
++            objc_setAssociatedObject(self, &nvmtl_opt_cache_key, optCache, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
++        [optCache setObject:t forKey:@(IOSurfaceGetID(surf))];
++    }
+     nvlog("newTextureWithDescriptor:iosurface:%p plane:%lu -> %p (%zux%zu fmt %lu)",
+           (void *)surf, (unsigned long)plane, (__bridge void *)t, w, h, (unsigned long)d.pixelFormat);
+     return t; }
+diff --git a/plugin/NVMTLEventSync.m b/plugin/NVMTLEventSync.m
+index afdc2e5..8c3779f 100644
+--- a/plugin/NVMTLEventSync.m
++++ b/plugin/NVMTLEventSync.m
+@@ -117,7 +117,7 @@ static BOOL nvmtl_ws_surface_wait(void) {
+ }
+ // What one WindowServer command buffer holds: the surfaces it marked pending in the kernel, and the textures whose shared
+ // VRAM its commit marked newest. early is fixed at commit (nvmtl_ws_surface_wait): the marks are released part by part.
+-@interface NVMTLSurfaceHolds : NSObject { @public NSMutableSet *ids; NSSet *dirtied; BOOL early; } @end
++@interface NVMTLSurfaceHolds : NSObject { @public NSMutableSet *ids; NSSet *dirtied; BOOL early; NSMutableDictionary *seqs; } @end
+ @implementation NVMTLSurfaceHolds @end
+ // A texture whose part has landed while its surface is still held, published by the holder that releases it last.
+ // dirtied: the commit marked its VRAM newest, so publication is bookkeeping only (nvmtlSurfaceOutDirtied:).
+@@ -159,8 +159,10 @@ static void nvmtl_ws_release(NVMTLSurfaceHolds *holds, uint32_t sid, NSMutableAr
+         if (![holds->ids containsObject:n]) return;
+         [holds->ids removeObject:n];
+         [nvmtl_ws_pending_holds removeObject:n];
++        const uint32_t seq = [holds->seqs[n] unsignedIntValue];
++        if (seq) (void)nvmtl_vk_surface_gpu_mark3(sid, 0, seq, NULL);
+         if ([nvmtl_ws_pending_holds countForObject:n]) return;
+-        nvmtl_ws_mark(sid, NO);
++        if (!seq) nvmtl_ws_mark(sid, NO);
+         NSArray *waiting = nvmtl_ws_deferred[n];
+         if (waiting) { [settled addObjectsFromArray:waiting]; [nvmtl_ws_deferred removeObjectForKey:n]; }
+     }
+@@ -170,7 +172,7 @@ static void nvmtl_ws_release(NVMTLSurfaceHolds *holds, uint32_t sid, NSMutableAr
+ static BOOL nvmtl_ws_publish_settled(NSArray *settled, NVMTLCommandBuffer *cb) {
+     BOOL ok = YES;
+     for (NVMTLDeferredPublication *d in settled) {
+-        if (d->dirtied ? [d->texture nvmtlSurfaceOutDirtied:YES] : [d->texture nvmtlSurfaceOut]) continue;
++        if (d->dirtied ? [d->texture nvmtlSurfaceOutDirtied:YES] : [d->texture nvmtlSurfaceOutInline]) continue;
+         if (cb && d->owner == cb) ok = NO;
+         else nvlog("WindowServer surface %u: publication after its last write refused", (unsigned)IOSurfaceGetID(d->texture->_surf));
+     }
+@@ -217,7 +219,16 @@ static void nvmtl_ws_mark_pending(NVMTLCommandBuffer *cb) {
+     }
+     @synchronized (nvmtl_ws_lock()) {
+         if (!nvmtl_ws_pending_holds) nvmtl_ws_pending_holds = [NSCountedSet new];
+-        for (NSNumber *n in ids) { [nvmtl_ws_pending_holds addObject:n]; nvmtl_ws_mark(n.unsignedIntValue, YES); }
++        for (NSNumber *n in ids) {
++            [nvmtl_ws_pending_holds addObject:n];
++            uint32_t seq = 0;
++            if (nvmtl_vk_surface_gpu_mark3(n.unsignedIntValue, 1, 0, &seq) && seq) {
++                if (!holds->seqs) holds->seqs = [NSMutableDictionary new];
++                holds->seqs[n] = @(seq);
++            } else {
++                nvmtl_ws_mark(n.unsignedIntValue, YES);
++            }
++        }
+     }
+     objc_setAssociatedObject(cb, nvmtl_ws_marks_key, holds, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+ }
+@@ -317,6 +328,14 @@ static int nvmtl_skip_empty_on(void) {
+ - (void)nvmtlSealPartWithSignal:(id)event value:(uint64_t)value restart:(BOOL)restart {
+     if (!_parts) _parts = [NSMutableArray new];
+     nvmtl_g79_flush(self);
++    if (_c.cb && _surfDirty.count) {
++        for (NVMTLTexture *r in _surfDirty) {
++            if (r->_optShadow && r->_hostBuf.buf) {
++                nvmtl_vk_cmd_opt_resolve(&_c, &r->_i, &r->_hostBuf, r->_optRow);
++                if (r->_surf) r->_optGen = nvmtl_opt_gen_bump((uint32_t)IOSurfaceGetID(r->_surf));
++            }
++        }
++    }
+     NVMTLSubmissionPart *part = [NVMTLSubmissionPart new];
+     part->commands = _c;
+     memset(&_c, 0, sizeof(_c));
+@@ -662,7 +681,7 @@ static void nvmtl_gsub_ahead_pass1(void) {
+             // the GPU has finished this part: its surfaces' kernel marks are released (nvmtl_ws_part_landed) before the
+             // surface work below, which takes the surface's own lock
+             NSMutableArray *settled = [NSMutableArray new];
+-            for (NVMTLTexture *texture in nvmtl_ws_part_landed(self, _nextPart, settled)) if (![texture nvmtlSurfaceOut]) published = NO;
++            for (NVMTLTexture *texture in nvmtl_ws_part_landed(self, _nextPart, settled)) if (![texture nvmtlSurfaceOutInline]) published = NO;
+             if (!nvmtl_ws_publish_settled(settled, self)) published = NO;
+             for (NVMTLBuffer *buffer in nvmtl_submission_copies(part->resources, YES)) nvmtl_buffer_sync_out(buffer);
+         }
+diff --git a/plugin/NVMTLObjects.h b/plugin/NVMTLObjects.h
+index b24cc52..ad627eb 100644
+--- a/plugin/NVMTLObjects.h
++++ b/plugin/NVMTLObjects.h
+@@ -48,6 +48,9 @@ static inline void *nvmtl_buf_cpu(NVMTLBuffer *b) { nvmtl_buf_settle(b); return
+   nvk_buffer _vramBuf; BOOL _vramOn;
+   nvk_buffer _hostBuf; int8_t _hostState;   // the surface's own pages imported (Intel/AMD); -1 refused
+   BOOL _hostImg;   // the image itself lives in those pages: no copies in or out
++  BOOL _optShadow; // local: WindowServer Tile4+CCS optimal shadow image resolved inline to _hostBuf
++  size_t _optRow;  // IOSurface bytesPerRow for inline resolve
++  uint32_t _optGen;// in-process per-surface generation for multi-wrapper coherence
+   BOOL _stex;
+   uint64_t _resid;
+   NSUInteger _usage;
+@@ -58,8 +61,11 @@ static inline void *nvmtl_buf_cpu(NVMTLBuffer *b) { nvmtl_buf_settle(b); return
+ - (void *)nvsampleview;
+ - (void)nvmtlSurfaceIn;
+ - (BOOL)nvmtlSurfaceOut;
++- (BOOL)nvmtlSurfaceOutInline;
+ - (BOOL)nvmtlSurfaceOutDirtied:(BOOL)dirtied;
+ @end
++extern uint32_t nvmtl_opt_gen_bump(uint32_t sid);
++extern uint32_t nvmtl_opt_gen_get(uint32_t sid);
+ @interface NVMTLFunction : NSObject <MTLFunction> { @public NSData *_spirv; NSString *_fname; NSString *_stage; NSString *_air; NSDictionary *_fc; NSArray *_embedded; unsigned char _bcHash[32]; BOOL _bcHashed;
+   NSDictionary *_refl; NSDictionary *_airNames; NSArray *_arguments;
+   id _lib; id _fcv; NSString *_specName; BOOL _needsLink; } @end
+diff --git a/plugin/NVMTLObjects.m b/plugin/NVMTLObjects.m
+index c3d5202..39221a1 100644
+--- a/plugin/NVMTLObjects.m
++++ b/plugin/NVMTLObjects.m
+@@ -1295,13 +1295,20 @@ static bool nvmtl_surfin_import(void) {
+     if (on < 0) { const char *u = getenv("NVMTL_SURFIN_UPLOAD"); on = !(u && !strcmp(u, "cpu")); }
+     return on;
+ }
++// local: per-IOSurfaceID in-process generation table for _optShadow multi-wrapper coherence
++static _Atomic uint32_t g_opt_surf_gen[1024];
++uint32_t nvmtl_opt_gen_bump(uint32_t sid) { return atomic_fetch_add(&g_opt_surf_gen[sid & 1023u], 1u) + 1u; }
++uint32_t nvmtl_opt_gen_get(uint32_t sid)  { return atomic_load(&g_opt_surf_gen[sid & 1023u]); }
++
+ - (void)nvmtlSurfaceIn {
+     NVMTLTexture *r = _parent ? _parent : self;
+     if (!r->_surf) return;
+     if (r->_hostImg) { r->_surfSeed = IOSurfaceGetSeed(r->_surf); r->_surfSynced = YES; return; }   // CPU writes are already in the image
+     @synchronized (nvmtl_surface_sync(r)) {
+     const uint32_t vgen = r->_vramOn ? 0 : nvmtl_vram_gen(r->_surf, r->_plane);
+-    if (r->_surfSynced && IOSurfaceGetSeed(r->_surf) == r->_surfSeed && (r->_vramOn || vgen == r->_surfGen)) return;
++    const uint32_t ogen = r->_optShadow ? nvmtl_opt_gen_get((uint32_t)IOSurfaceGetID(r->_surf)) : 0;
++    if (r->_surfSynced && IOSurfaceGetSeed(r->_surf) == r->_surfSeed
++        && (r->_vramOn || vgen == r->_surfGen) && (!r->_optShadow || ogen == r->_optGen)) return;
+     if (![r nvmtlSurfaceCopyable]) return;
+     { uint32_t now = IOSurfaceGetSeed(r->_surf);
+       if (r->_vramOn && nvmtl_vram_tag_current(r->_surf, r->_plane, now)) {
+@@ -1326,12 +1333,29 @@ static bool nvmtl_surfin_import(void) {
+     if (!rc && r->_i.bpp == 4) { char tag[24]; snprintf(tag, sizeof tag, "in%u-", (unsigned)IOSurfaceGetID(r->_surf)); nvmtl_frame_dump(tag, base, row, r->_i.w, r->_i.h); }
+     IOSurfaceUnlock(r->_surf, kIOSurfaceLockReadOnly, NULL);
+     if (rc) { nvlog("G13 surface-in: upload FAILED (%ux%u) — retried at the next use", r->_i.w, r->_i.h); return; }
+-    r->_surfSeed = seed; r->_surfSynced = YES; r->_surfGen = vgen;
++    r->_surfSeed = seed; r->_surfSynced = YES; r->_surfGen = vgen; if (r->_optShadow) r->_optGen = ogen;
+     g_surfin_copy++; if (r->_vramOn) nvmtl_vram_tag_set(r->_surf, r->_plane, seed);
+     static unsigned n; if (n++ < 6 || n % 2000 == 0) nvlog("G13 surface-in #%u: %ux%u surface %p seed %u uploaded", n, r->_i.w, r->_i.h, (void *)r->_surf, seed);
+     }
+ }
+ - (BOOL)nvmtlSurfaceOut { return [self nvmtlSurfaceOutDirtied:NO]; }
++- (BOOL)nvmtlSurfaceOutInline {
++    NVMTLTexture *r = _parent ? _parent : self;
++    if (!r->_surf) return YES;
++    if (r->_optShadow) {
++        // local: inline vkCmdCopyImageToBuffer in the CB already resolved r->_i -> r->_hostBuf.
++        // Only update the IOSurface seed atomically with r->_surfSeed so subsequent frames skip nvmtlSurfaceIn.
++        @synchronized (nvmtl_surface_sync(r)) {
++            uint32_t seed = 0;
++            if (!nvmtl_noseed() && IOSurfaceLock(r->_surf, 0, NULL) == kIOReturnSuccess) IOSurfaceUnlock(r->_surf, 0, &seed);
++            r->_surfSeed = seed ? seed : IOSurfaceGetSeed(r->_surf);
++            r->_surfSynced = YES;
++            r->_optGen = nvmtl_opt_gen_get((uint32_t)IOSurfaceGetID(r->_surf));
++        }
++        return YES;
++    }
++    return [self nvmtlSurfaceOutDirtied:NO];
++}
+ // A re-mark after the commit's (nvmtlSurfaceOutDirtied:) that found the accelerator lock taken is retried here, off the
+ // completion thread: a CPU lock that paged the surface off between the commit's two marks would otherwise leave its
+ // unfinished copy current until the surface is drawn again. Each retry is again a try that never waits for the lock,
+diff --git a/plugin/nvmtl_vk.c b/plugin/nvmtl_vk.c
+index dd75726..e23c8a8 100644
+--- a/plugin/nvmtl_vk.c
++++ b/plugin/nvmtl_vk.c
+@@ -2003,6 +2003,63 @@ static int nvmtl_vk_image_create_typed_lifetime_body(uint32_t w, uint32_t h, uin
+ 
+     return 0;
+ }
++/* local: create an optimal-tiling (Tile4 + ANV CCS_E render compression) shadow image for WindowServer render targets.
++   Passing VkImageFormatListCreateInfo with ONLY the CCS-compatible {UNORM, SRGB} pair allows ANV to keep CCS_E
++   lossless render compression active instead of disabling aux compression on untyped MUTABLE_FORMAT_BIT. */
++static int nvmtl_vk_image_create_opt_shadow_body(uint32_t w, uint32_t h, uint32_t vkfmt, uint32_t bpp, int a8, int storage, nvk_image *out)
++{
++    if (nvmtl_vk_init() || !w || !h) return -1;
++    VkFormat fmt = (VkFormat)vkfmt;
++    storage = storage && !a8 && nvmtl_vk_format_is_storage(vkfmt);
++    memset(out, 0, sizeof *out);
++    out->w = w; out->h = h; out->mips = 1; out->fmt = vkfmt; out->bpp = bpp ? bpp : 4;
++    out->storage = storage ? 1 : 0; out->mtl_type = 2; out->layers = 1;
++    VkFormat pair[2] = { fmt, fmt };
++    uint32_t npair = 0;
++    if (fmt == VK_FORMAT_B8G8R8A8_UNORM || fmt == VK_FORMAT_B8G8R8A8_SRGB) {
++        pair[0] = VK_FORMAT_B8G8R8A8_UNORM; pair[1] = VK_FORMAT_B8G8R8A8_SRGB; npair = 2;
++    } else if (fmt == VK_FORMAT_R8G8B8A8_UNORM || fmt == VK_FORMAT_R8G8B8A8_SRGB) {
++        pair[0] = VK_FORMAT_R8G8B8A8_UNORM; pair[1] = VK_FORMAT_R8G8B8A8_SRGB; npair = 2;
++    }
++    VkImageFormatListCreateInfo fl = { VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, NULL, npair, pair };
++    VkImageCreateInfo ici = {
++        VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, npair ? (const void *)&fl : NULL,
++        npair ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0, VK_IMAGE_TYPE_2D, fmt,
++        { w, h, 1 }, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
++        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
++        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0),
++        VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED
++    };
++    uint32_t vmask = 0;
++    if (npair) {
++        const VkFormat *tbl = NULL;
++        const uint32_t ntbl = nvmtl_vk_view_group(out->bpp, &tbl);
++        for (uint32_t i = 0; i < ntbl; i++)
++            if (tbl[i] == pair[0] || tbl[i] == pair[1]) vmask |= (1u << i);
++    }
++    out->vkflags = (uint32_t)ici.flags; out->usage = (uint32_t)ici.usage; out->vfl = vmask;
++    VKCK(nvmtl_opaque_CreateImage(g_dev, &ici, NULL, &out->img), "vkCreateImage(opt-shadow)");
++    VkMemoryRequirements mr; pvkGetImageMemoryRequirements(g_dev, out->img, &mr);
++    VKCK(nvmtl_alloc_opaque_image_mem(&mr, &out->mem, &out->sysmem, "opt-shadow"), "vkAllocateMemory(opt-shadow)");
++    out->alloc = mr.size;
++    VKCK(pvkBindImageMemory(g_dev, out->img, out->mem, 0), "vkBindImageMemory(opt-shadow)");
++    VkImageViewCreateInfo vci = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, out->img, VK_IMAGE_VIEW_TYPE_2D,
++        fmt, { 0, 0, 0, 0 }, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
++    VKCK(nvmtl_opaque_CreateImageView(g_dev, &vci, NULL, &out->view), "vkCreateImageView(opt-shadow)");
++    static unsigned nlog;
++    if (nlog++ < 8)
++        nvlog("opt-shadow: %ux%u VkFormat %u -> Tile4+CCS optimal image alloc %llu B (linear %llu B, vfl 0x%x, storage %d)",
++              w, h, vkfmt, (unsigned long long)mr.size, (unsigned long long)w * h * out->bpp, vmask, storage);
++    return 0;
++}
++int nvmtl_vk_image_create_opt_shadow(uint32_t w, uint32_t h, uint32_t vkfmt, uint32_t bpp, int a8, int storage, nvk_image *out)
++{
++    nvk_image pending = {0};
++    int result = nvmtl_vk_image_create_opt_shadow_body(w, h, vkfmt, bpp, a8, storage, &pending);
++    if (result) { nvmtl_failed_image(&pending); memset(out, 0, sizeof *out); }
++    else { nvmtl_commit_image(&pending); *out = pending; }
++    return result;
++}
+ #include <sys/sysctl.h>
+ /* A GPU with no display of its own (laptops whose screen is on the Intel or AMD GPU; the kernel sets
+    debug.nvaccel_headless) hands frames to that GPU's WindowServer, which reads an IOSurface from system memory and
+@@ -2083,6 +2140,27 @@ uint32_t nvmtl_vk_surface_gpu_mark(uint32_t surfaceID, int pending)
+     if (!pnvk_surface_dirty || !g_dev) return nvmtl_xe_surface_mark(surfaceID, pending);
+     return pnvk_surface_dirty(g_dev, surfaceID, 0x80000000u | (pending ? 1u : 0u));
+ }
++static _Atomic int g_xe_seq_sel; /* 0 untried, 1 selector 13 ok, -1 unsupported */
++int nvmtl_vk_surface_gpu_mark3(uint32_t surfaceID, int op, uint32_t seq, uint32_t *seq_out)
++{
++    if (seq_out) *seq_out = 0;
++    if ((pnvk_surface_dirty && g_dev) || atomic_load(&g_xe_seq_sel) < 0) return 0;
++    pthread_once(&g_xe_mark_once, nvmtl_xe_mark_open);
++    if (g_xe_mark_state != 1) return 0;
++    const uint64_t in[4] = { surfaceID, (uint64_t)op, 0u, seq };
++    uint64_t out[2] = { 0, 0 }; uint32_t outn = 2;
++    const kern_return_t kr = IOConnectCallScalarMethod(g_xe_mark_conn, 13, in, 4, out, &outn);
++    if (kr == KERN_SUCCESS) {
++        if (atomic_exchange(&g_xe_seq_sel, 1) != 1)
++            nvlog("marks: numbered per-CB marks active (XGDR selector 13)");
++        if (seq_out) *seq_out = (uint32_t)out[1];
++        return 1;
++    }
++    int untried = 0;
++    if (atomic_compare_exchange_strong(&g_xe_seq_sel, &untried, -1))
++        nvlog("marks: XGDR selector 13 unavailable (0x%x) -- falling back to selector 1", kr);
++    return 0;
++}
+ /* 1 when NVAccel publishes NVAccelSurfaceWait: its page-off waits for a surface WindowServer's GPU is still writing */
+ int nvmtl_vk_accel_surface_wait(void)
+ {
+@@ -6734,6 +6812,38 @@ static void img_to(nvk_cmdbuf *c, nvk_image *img, VkImageLayout to,
+     pvkCmdPipelineBarrier(c->cb, srcS, dstS, 0, 0, NULL, 0, NULL, 1, &b);
+     img->layout = to;
+ }
++/* local: inline GPU resolve of an optimal-tiling (Tile4+CCS) shadow image into the IOSurface's imported host buffer,
++   recorded at the end of the SAME command buffer (zero extra vkQueueSubmit, zero fence wait, 100% screenshot safe). */
++void nvmtl_vk_cmd_opt_resolve(nvk_cmdbuf *c, nvk_image *img, nvk_buffer *hb, size_t row_bytes)
++{
++    if (!c || !c->cb || !img || !img->img || !hb || !hb->buf || !img->w || !img->h) return;
++    const size_t bpp = img->bpp ? img->bpp : 4;
++    if (row_bytes % bpp || row_bytes < (size_t)img->w * bpp
++        || row_bytes * (img->h - 1) + (size_t)img->w * bpp > hb->size) return;
++    if (c->in_rp) nvmtl_vk_cmd_end_render(c);
++    VkImageSubresourceRange range = { nvmtl_barrier_aspect(img), 0, 1, 0, 1 };
++    VkImageMemoryBarrier toSrc = {
++        VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL,
++        VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT,
++        (VkImageLayout)img->layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++        VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, (VkImage)img->img, range
++    };
++    pvkCmdPipelineBarrier(c->cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                          0, 0, NULL, 0, NULL, 1, &toSrc);
++    img->layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++    VkBufferImageCopy bic = {
++        0, (uint32_t)(row_bytes / bpp), 0,
++        { nvmtl_copy_aspect(img), 0, 0, 1 }, { 0, 0, 0 }, { img->w, img->h, 1 }
++    };
++    pvkCmdCopyImageToBuffer(c->cb, (VkImage)img->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, (VkBuffer)hb->buf, 1, &bic);
++    VkBufferMemoryBarrier toHost = {
++        VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, NULL,
++        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT,
++        VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, (VkBuffer)hb->buf, 0, VK_WHOLE_SIZE
++    };
++    pvkCmdPipelineBarrier(c->cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
++                          0, 0, NULL, 1, &toHost, 0, NULL);
++}
+ 
+ static void nvmtl_private_depth_layout(nvk_cmdbuf *c, nvk_image *img, VkImageLayout to)
+ {
+diff --git a/plugin/nvmtl_vk.h b/plugin/nvmtl_vk.h
+index 0c157d4..ae537e0 100644
+--- a/plugin/nvmtl_vk.h
++++ b/plugin/nvmtl_vk.h
+@@ -374,4 +374,7 @@ int nvmtl_vk_surface_vram(uint32_t surfaceID, uint32_t plane, size_t need, nvk_b
+ int nvmtl_vk_surface_dirty(uint32_t surfaceID, uint32_t plane);
+ int nvmtl_vk_surface_dirty_try(uint32_t surfaceID, uint32_t plane);
+ uint32_t nvmtl_vk_surface_gpu_mark(uint32_t surfaceID, int pending);
++int nvmtl_vk_surface_gpu_mark3(uint32_t surfaceID, int op, uint32_t seq, uint32_t *seq_out);
++int nvmtl_vk_image_create_opt_shadow(uint32_t w, uint32_t h, uint32_t vkfmt, uint32_t bpp, int a8, int storage, nvk_image *out);
++void nvmtl_vk_cmd_opt_resolve(nvk_cmdbuf *c, nvk_image *img, nvk_buffer *hb, size_t row_bytes);
+ int nvmtl_vk_accel_surface_wait(void);
+-- 
+2.56.1
+

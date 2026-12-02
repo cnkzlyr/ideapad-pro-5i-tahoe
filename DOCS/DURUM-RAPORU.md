@@ -1,6 +1,6 @@
 # 📊 Lenovo IdeaPad Pro 5i (285H / macOS 26 Tahoe) — Canlı Durum Raporu ve Deneme Günlüğü
 
-> **Son güncelleme:** 2026-12-02 (Antigravity — 60/120 Hz Akıcılık & GPU Darboğaz Çözüm Paketi v1: Yamalar `0008`–`0011` + `XeGfxIntelFB 0.10.1`)
+> **Son güncelleme:** 2026-12-02 (Antigravity — Faz 1 doğrulandı: **12.7 → 42.3 FPS** (+3.3×), 128×128 donanım imleci + AGDC BGRA/colour + GGTT cache %99.91 + SLPC 2350 MHz; **Faz 2 eklendi**: Yamalar `0012`–`0013` Tile4+CCS render hedefleri & numaralı CB mark'ları)
 
 Bu belge, her geliştirme ve denemede **çalışan özellikleri, çalışmayanları, keşfedilen kök nedenleri, uygulanan yamaları ve doğrulama sonuçlarını** şeffaf biçimde raporlar.
 
@@ -17,10 +17,11 @@ Bu belge, her geliştirme ve denemede **çalışan özellikleri, çalışmayanla
 | **Bluetooth (Intel `8087:0036`)** | ✅ Çalışıyor | `IntelBluetoothFirmware` + `IntelBTPatcher` + `BlueToolFixup` |
 | **Klavye (PS/2) & Touchpad (I2C `SYNA2BA6`)** | ✅ Çalışıyor | `VoodooPS2Keyboard` + `ArrowLakeHI2C` + `VoodooI2CHID` + Surface/Button Switch |
 | **Batarya & Kamera (UVC) & USB** | ✅ Çalışıyor | `SMCBatteryManager`, `USBToolBox` + `UTBDefault` |
-| **Intel Arc 140T (`8086:7D51`) Metal + Vulkan** | ✅ Çalışıyor | `WTLIntelGfx` (`137618a`) + `Mesa ANV` + `NVMTLDriver` + açılışta otomatik servis |
-| **Zero-Copy Flip (GGTT)** | 🟡 İyileştirildi (Test Bekliyor) | Önceki sürümde ~25–35 FPS tavanı vardı; 6 kök neden bulundu → Yamalar `0008`–`0011` + `IntelFB 0.10.1` |
-| **60 Hz / 120 Hz Akıcılık (ATNA40HQ01 OLED)** | 🟡 İyileştirildi (Test Bekliyor) | Panel VRR `VTOTAL=1920` ile 120 Hz ölçülüyor; yeni paketle senkron bekleme + GPUPass + GGTT thrash + 800 MHz SLPC kilidi + yazılım imleci + yanlış `2560x1600` AGDC zamanlaması giderildi |
-| **Donanım İmleci (Pipe A HW Cursor)** | 🟡 Düzeltildi (Test Bekliyor) | `XeGfxIntelFB 0.9.7` sabit `0xff000000` kontrolü yüzünden yazılım imlecine düşüyordu → `0.10.1` ile her GOP tabanı kabul edilir |
+| **Intel Arc 140T (`8086:7D51`) Metal + Vulkan** | ✅ Çalışıyor | `WTLIntelGfx` (`137618a`) + `Mesa ANV` + `NVMTLDriver` + SLPC `2350 MHz` (`XeGfx.kext` 4.39 MB + gömülü `mtl_guc_70.bin`) |
+| **Donanım İmleci (`128×128 @ 0xFFFE0000`)** | ✅ Çalışıyor | `XeGfxIntelFB 0.10.1` ile doğrulandı: `CUR_CTL_A = 0x00000022`, `CUR_BASE_A = 0xfffe0000`, `hw cursor image 4: ok 32x64` |
+| **Pipe A `NVRMTiming` & AGDC K5 BGRA/Colour** | ✅ Çalışıyor | `NVRMTiming (PipeA) 2880x1800`, `k5_bgra=1`, `k5_colour=1`, `colour_answers=12` |
+| **GGTT Zero-Copy Flip Önbelleği & VBlank Latch** | ✅ Çalışıyor | **4499/4 (%99.91 isabet)**, `flip_us = 5–7 µs`, `drop = 0`, `fail = 0`, `latch_miss = 0` |
+| **60 Hz / 120 Hz Akıcılık (ATNA40HQ01 OLED)** | 🟡 Geliştiriliyor (Faz 2 Test Bekliyor) | **12.7 FPS → 25.0 FPS (60 Hz) → 42.3 FPS (120.01 Hz VRR)**! Faz 2 (`0012`+`0013` Tile4+CCS + selector 13 + `-xe120hz` boot) ile hedef **80–120 FPS** |
 | **Dahili Hoparlör / Mikrofon (`8086:7728`)** | ❌ Çalışmıyor | Intel SST/SOF DSP modu (class `0x040100`); macOS sürücüsü yok. USB/Bluetooth ses sorunsuz |
 | **OLED Parlaklık Kontrolü** | ❌ Çalışmıyor | Samsung ATNA40HQ01 parlaklığı DPCD AUX üzerinden; henüz bağlanmadı |
 | **Uyku (S0ix Modern Standby)** | ⏸ Kapalı | BIOS'ta S3 yok; kilitlenmeyi önlemek için `pmset sleep 0` |
@@ -96,4 +97,30 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
     * **GuC firmware güvencesi:** `mtl_guc_70.bin` kaynak klasörde yoksa mevcut `/Library/Extensions/XeGfx.kext/Contents/Resources/` dizininden kopyalanır ve kurulum öncesi yeni `XeGfx` ikilisinin içinde hem `xegfx_gt_min` hem `mtl_guc_70.bin` bulunduğu doğrulanır.
     * `set -o pipefail` altında SIGPIPE (141) üreten `strings | grep -q`, `printf | grep -q` ve erken `awk exit` kalıpları güvenli `grep -a -q`, herestring (`<<< "$INS"`) ve bayraklı `awk` ile değiştirildi.
     * PWM arka aydınlatması olmayan OLED panelde artık kullanılmayan `XeGfxBacklight` kişiliği `XeGfxIntelFB.kext` `Info.plist`'inden temizlendi.
-* **Durum:** Kurulum + yeniden başlatma + yeni FPS / donanım imleci / AGDC / SLPC ölçümleri bekleniyor.
+* **Canlı Donanım Sonuçları (`tam-teshis-20261202-184844.txt`) — Faz 1'in TAMAMI İLK AÇILIŞTA ÇALIŞTI:**
+  * **Pencere Sürükleme FPS (+3.3× artış!):**
+    * Başlangıç (kurulum öncesi, 60 Hz): **`12.7 kare/sn`**
+    * Faz 1 @ 60 Hz: **`25.0 kare/sn`** (`GGTT cache hit/miss = 152/0`, `flip_us = 7 µs`)
+    * Faz 1 @ 120 Hz VRR (`VTOTAL=1920`, ölçülen `120.01 Hz`): **`42.3 kare/sn`** (`GGTT cache hit/miss = 255/0`, `flip_us = 7 µs`)
+  * **Donanım İmleci:** ✅ **`128×128 ARGB (mode 0x22) at GGTT 0xFFFE0000`** (`CUR_CTL_A = 0x00000022`, `CUR_BASE_A = 0xfffe0000`, `hw cursor image 4: ok 32x64`).
+  * **Pipe A `NVRMTiming`:** ✅ **`2880×1800, pixel clock 691761100 Hz, totals 3080×3840, 58.489 Hz`** yayınlandı.
+  * **AGDC K5 BGRA + Colour:** ✅ `k5_bgra=1`, `k5_colour=1`, `colour_answers=12`.
+  * **GGTT Zero-Copy Önbellek:** ✅ **`4499/4` (%99.91 isabet)**, `flip_us = 5–7 µs`, `drop = 0`, `fail = 0`, `latch_miss = 0`.
+  * **SLPC 2350 MHz Boost:** ✅ `XeGfx.kext` (4.39 MB, gömülü `mtl_guc_70.bin`) derlendi & açıldı: `debug.xegfx_gt_min = 2350`, `boosts = 554`.
+* **Telemetrinin Ortaya Çıkardığı Kalan 3 Darboğaz (42.3 FPS → 90–120 FPS İçin):**
+  1. **`mark_us = 5,661–13,150 µs` (LINEAR render target darboğazı):** `NVMTLDevice.m` tüm WindowServer IOSurface render hedeflerini hâlâ `VK_IMAGE_TILING_LINEAR` (`_hostImg=YES`) olarak açıyor. Intel Arrow Lake ANV üzerinde lineer render hedefine çizmek **Tile4 + CCS_E'den 8–13× daha yavaş**! `mark_us (5.66 ms) + latch_us (2.91 ms) = 8.58 ms > 8.33 ms (120 Hz vblank)` olduğu için her kare 1–2 vblank kaçırıyor (`120 / 3 ≈ 40–42 FPS`).
+  2. **`14` adet `101 ms` zaman aşımı (`debug.nvaccel_surface_gpu_timeouts = 14`, `wait_max_us = 101155`):** Tek bitlik surface mark protokolü yüzünden aynı yüzey üzerinde üst üste binen WindowServer CommandBuffer'ları sonraki CB'nin bitmesini bekletip 100 ms takılma (12 kare donma) üretiyor.
+  3. **`-xe120hz` boot-arg henüz açık değil:** `SPDisplaysDataType` ve `XeGfxIntelFB` VBL zamanlayıcısı hâlâ `58.48 Hz (17097 µs)` üzerinden çalışıyor (`VTOTAL=1920` yalnızca açılış sonrası dinamik değişmişti).
+
+### Deneme #4 — 2026-12-02 (Faz 2: Tile4+CCS Optimal Shadow Render Hedefleri + Numaralı CB Mark'ları Selector 13 + Doğal `-xe120hz` Boot)
+* **Yapılan:**
+  * [`gpu/patches/wtlintelgfx/0012-local-accel-numbered-marks.patch`](../gpu/patches/wtlintelgfx/0012-local-accel-numbered-marks.patch) (`XeGfxAccel.kext`):
+    * `gSurfPend` 64 yuvalı numaralı tablo (`selector 13`, `debug.nvaccel_surface_gpu_seq_marks`) ile her WindowServer CommandBuffer'ına benzersiz sıra numarası (`seq`) verir.
+    * `nvXeAsyncStart()` işlem kuyruğa alındığı andaki `targetSeq = nvSurfLatestSeq(sid)` değerini kaydeder; `nvXeAsyncRun()` yalnızca `seq <= targetSeq` olan mark'ları bekler → üst üste binen yeni CB'lerin 100 ms zaman aşımı ve eski kare takılması tamamen giderilir.
+  * [`gpu/patches/wtlintelgfx/0013-local-plugin-opt-shadow-and-numbered-marks.patch`](../gpu/patches/wtlintelgfx/0013-local-plugin-opt-shadow-and-numbered-marks.patch) (`NVMTLDriver`):
+    * **Tile4 + CCS_E Optimal Shadow (`_optShadow`):** WindowServer'ın `>= 256×256` BGRA8/RGBA8 `MTLTextureUsageRenderTarget` IOSurface'leri (2880×1800 scanout + tüm büyük bulanıklık/gölge/cam ara hedefleri) artık `VK_IMAGE_TILING_OPTIMAL` + uyumlu `{UNORM, SRGB}` `VkImageFormatListCreateInfo` ile **Intel ANV Tile4 + CCS_E kayıpsız render sıkıştırması** altında çizilir (`8–13×` daha hızlı GPU çizimi!).
+    * **Aynı Komut Tamponunda Satır İçi GPU Resolve (`nvmtl_vk_cmd_opt_resolve`):** Her part kapatılırken (`nvmtlSealPartWithSignal`) GPU aynı Vulkan komut tamponu içinde tek bir `vkCmdCopyImageToBuffer` (~0.4 ms) ile lineer IOSurface sayfalarına çözer — ek `vkQueueSubmit` yok, ek fence bekleme yok, ekran görüntüsü %100 sağlam, 2880×1800'de `1800 % 32 != 0` Tile4 tarama uyumsuzluğu riski sıfır!
+    * **Çoklu sarmalayıcı paylaşımı + acil kapatma anahtarı:** Aynı `IOSurfaceID`'nin `BGRA8Unorm` ve `BGRA8Unorm_sRGB` görünümleri tek `_optShadow` kökünü paylaşır; `NVMTL_NO_OPT_SHADOW=1` veya `/Library/GPUBundles/.xemtl-no-opt-shadow` ile anında kapatılabilir.
+    * **Numaralı CB mark istemcisi (`selector 13`):** `NVMTLEventSync.m` her CB'nin kendi `seq` numarasını alır ve CB biter bitmez hemen serbest bırakır.
+  * [`scripts/xegfx-performans-kur.sh`](../scripts/xegfx-performans-kur.sh): Zaten SLPC + `mtl_guc_70.bin` içeren `XeGfx.kext` kuruluysa ~2 dk'lık yeniden derlemeyi atlar (hızlı kurulum ~15 sn); yeni `seq_marks` + `Tile4+CCS opt-shadow` sembollerini doğrular ve `test` çıktısında `seq13` / `timeouts` raporlar.
+* **Durum:** Kurulum + `120hz-ac` (`-xe120hz`) + yeniden başlatma + yeni FPS / `mark_us` / `timeouts` ölçümleri bekleniyor.

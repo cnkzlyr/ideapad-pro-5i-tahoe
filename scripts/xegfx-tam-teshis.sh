@@ -95,8 +95,8 @@ echo "Kapsamlı GPU/Hz teşhisi başlıyor (~12 sn). Pencere sürükleme istendi
            debug.nvaccel_iop_zcflip debug.nvaccel_iop_zc_flips debug.nvaccel_iop_zc_fallback \
            debug.nvaccel_iop_zc_fail debug.nvaccel_iop_zc_latch_miss debug.nvaccel_iop_zc_nowait \
            debug.nvaccel_iop_zc_cache debug.nvaccel_iop_zc_cache_hit debug.nvaccel_iop_zc_cache_miss \
-           debug.nvaccel_surface_gpu_on debug.nvaccel_surface_gpu_marks debug.nvaccel_surface_gpu_waits \
-           debug.nvaccel_surface_gpu_timeouts debug.nvaccel_surface_gpu_wait_max_us \
+           debug.nvaccel_surface_gpu_on debug.nvaccel_surface_gpu_marks debug.nvaccel_surface_gpu_seq_marks \
+           debug.nvaccel_surface_gpu_waits debug.nvaccel_surface_gpu_timeouts debug.nvaccel_surface_gpu_wait_max_us \
            debug.nvaccel_iop_xe_async debug.nvaccel_iop_xe_async_latch debug.nvaccel_iop_xe_async_flips \
            debug.nvaccel_iop_xe_async_drop debug.nvaccel_iop_xe_async_fail debug.nvaccel_iop_xe_stats \
            debug.nvaccel_iop_xe_boost_us debug.nvaccel_iop_xe_boost_floor debug.nvaccel_iop_xe_boosts \
@@ -105,9 +105,13 @@ echo "Kapsamlı GPU/Hz teşhisi başlıyor (~12 sn). Pencere sürükleme istendi
   done
 
   echo ""
-  echo "=== 7. İŞARET DOSYALARI (/Library/XeGfx & /Library/GPUBundles) ==="
+  echo "=== 7. İŞARET DOSYALARI (/Library/XeGfx & /Library/GPUBundles) & NVMTL OPT-SHADOW ==="
   ls -la /Library/XeGfx 2>/dev/null || true
   cat /Library/GPUBundles/nvmtl-allow.txt 2>/dev/null | head -n 20 || true
+  for lg in /tmp/nvmtl-WindowServer*.log /var/log/nvmtl*.log /Library/Logs/nvmtl*.log; do
+    [ -f "$lg" ] || continue
+    grep -E "opt-shadow|selector 13|HIGH_KHR" "$lg" 2>/dev/null | tail -n 12 || true
+  done
 
   echo ""
   echo "=== 8. CANLI 6 SN PENCERE SÜRÜKLEME ÖLÇÜMÜ ==="

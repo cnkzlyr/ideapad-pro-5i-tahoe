@@ -126,6 +126,7 @@ case "${1:-kur}" in
     }
     echo "AGDC K5 BGRA=$(n debug.xegfx_agdc_k5_bgra) colour=$(n debug.xegfx_agdc_k5_colour) colour_ans=$(n debug.xegfx_agdc_k5_colour_answers) link=$(n debug.xegfx_agdc_k5_link) caps=$(n debug.xegfx_agdc_k5_caps)"
     echo "SLPC boost: act=$(n debug.xegfx_gt_act) MHz min=$(n debug.xegfx_gt_min) MHz boosts=$(n debug.nvaccel_iop_xe_boosts) late=$(n debug.nvaccel_iop_xe_late)"
+    echo "Marks: total=$(n debug.nvaccel_surface_gpu_marks) seq13=$(n debug.nvaccel_surface_gpu_seq_marks) waits=$(n debug.nvaccel_surface_gpu_waits) timeouts=$(n debug.nvaccel_surface_gpu_timeouts) max_us=$(n debug.nvaccel_surface_gpu_wait_max_us)"
     echo ""
     echo "Şimdi 14 saniye boyunca bir pencereyi (Finder vb.) ekranda durmadan sürükleyin!"
     echo "3..."; sleep 1; echo "2..."; sleep 1; echo "1..."; sleep 1
@@ -213,7 +214,11 @@ bash build/build_plugin.sh
 "
 
 BUILT_XEGFX=0
-if [ -d "$U/src/xe-src/drm-kmod" ] && [ -d "$U/src/xe-src/freebsd" ]; then
+if [ -f "/Library/Extensions/XeGfx.kext/Contents/MacOS/XeGfx" ] \
+   && grep -a -q "xegfx_gt_min" "/Library/Extensions/XeGfx.kext/Contents/MacOS/XeGfx" \
+   && grep -a -q "mtl_guc_70.bin" "/Library/Extensions/XeGfx.kext/Contents/MacOS/XeGfx"; then
+  echo "✓ Kurulu XeGfx.kext zaten SLPC (xgGtMin + debug.xegfx_gt_min) + gömülü mtl_guc_70.bin içeriyor — yeniden derleme atlandı (hızlı kurulum)."
+elif [ -d "$U/src/xe-src/drm-kmod" ] && [ -d "$U/src/xe-src/freebsd" ]; then
   FW_SRC=""
   if [ -f "$U/src/xe-src/linux-firmware/mtl_guc_70.bin" ]; then
     FW_SRC="$U/src/xe-src/linux-firmware"
@@ -259,10 +264,12 @@ NEWPL="$OUTROOT/plugin/NVMTLDriver"
 # Sembol doğrulamaları (pipefail + SIGPIPE olmaması için doğrudan grep -a -q)
 grep -a -q "nvaccel_iop_zc_cache"               "$NEWACC/Contents/MacOS/XeGfxAccel" || { echo "HATA: XeGfxAccel içinde GGTT cache yok!"; exit 1; }
 grep -a -q "nvaccel_iop_xe_stats"               "$NEWACC/Contents/MacOS/XeGfxAccel" || { echo "HATA: XeGfxAccel içinde timeline stats yok!"; exit 1; }
+grep -a -q "nvaccel_surface_gpu_seq_marks"      "$NEWACC/Contents/MacOS/XeGfxAccel" || { echo "HATA: XeGfxAccel içinde selector 13 seq_marks yok!"; exit 1; }
 grep -a -q "xegfx_agdc_k5_bgra"                 "$NEWAGDC/Contents/MacOS/XeGfxAGDC" || { echo "HATA: XeGfxAGDC içinde BGRA K5 yok!"; exit 1; }
 grep -a -q "NVRMTiming ("                       "$NEWFB"                            || { echo "HATA: XeGfxIntelFB içinde PipeA NVRMTiming yok!"; exit 1; }
 grep -a -q "VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR"  "$NEWPL"                            || { echo "HATA: NVMTLDriver içinde HIGH priority yok!"; exit 1; }
-echo "✓ Tüm yeni ikililer doğrulandı."
+grep -a -q "Tile4+CCS opt-shadow"               "$NEWPL"                            || { echo "HATA: NVMTLDriver içinde Tile4+CCS opt-shadow yok!"; exit 1; }
+echo "✓ Tüm yeni ikililer (Faz 1 + Faz 2 Tile4+CCS opt-shadow & selector 13) doğrulandı."
 
 echo "=== [3/4] Yedek alınıyor ve AuxKC güvenli biçimde yeniden derleniyor ==="
 BK="$D/perf-backup-$(date +%Y%m%d-%H%M%S)"
