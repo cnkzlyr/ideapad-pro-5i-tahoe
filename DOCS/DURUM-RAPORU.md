@@ -186,4 +186,13 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
   * [`gpu/patches/mesa/0033-mesa-anv-xemtl-residency-pointer-push.patch`](../gpu/patches/mesa/0033-mesa-anv-xemtl-residency-pointer-push.patch) (`libvulkan_intel.dylib` — Mesa `bffd91947e`):
     * Temizce uygulanıp `ninja` ile sıfır hatayla derlendi, `install_name_tool` + ad-hoc `codesign` ile `/Users/mac/src/XeGfx-build-perf/mesa/libvulkan_intel.dylib` olarak hazırlandı (`XEMTL_PTR_PUSH_*` ve `XEMTL_SSBO_PUSH` doğrulandı).
   * [`scripts/xegfx-performans-kur.sh`](../scripts/xegfx-performans-kur.sh): Reboot gerektirmeyen **`hizli-kur`** (yalnızca `NVMTLDriver` + `libvulkan_intel.dylib` yedekle/kur + `WindowServer` yeniden başlat) ve **`hizli-geri`** komutları eklendi.
-* **Durum:** İki yeni ikili de sıfır hatayla derlendi ve doğrulandı; `sudo bash scripts/xegfx-performans-kur.sh hizli-kur` ile canlı kurulum ve 120 Hz doğrulaması bekleniyor.
+* **Faz 3 Canlı Ölçüm (`23:46`, yalnızca `NVMTLDriver 0015 + Mesa 0033`):**
+  * `smallopaque`: `61.3 → 69.8 FPS` (`mark_us = 6.3–9.5 ms`), `bigopaque`: `38.3 → 53.1 FPS` (`+39%`), `bigblur`: `44.6 FPS` (bir adet `200.3 ms` zaman aşımı).
+  * **Doğrudan Vulkan mikro-benchmark (Arc 140T donanımı, `2880×1800`):** `tile4→tile4 = 0.35 ms`, `opt_resolve (tile4→hostBuf) = 1.20 ms`, `tile4→linear = 2.45 ms`, `vkQueueSubmit = 0.25 ms` — yani GPU donanımının kendisi son derece hızlı!
+  * **Bulunan Yeni Kök Neden (`WindowServer` syslog'da suçüstü):**
+    * `NullMoth: reflection: GPUPass has no AIR` + `marks = 4.00/flip` (her karede 2 tam ekran CB!).
+    * Nedeni: Yama `0008` içinde `nvrm-agdc-k5.h` satır `105–110` düzlem ölçekleyici boyut tablolarına `0x10000 / 2` (Apple ICL BGRA grubu) yerine eski `0x70007 / 0` değerini bırakmış → `CoreDisplay` her karede fazladan tam ekran `2880×1800` **`GPUPass`** çalıştırmaya devam etmiş!
+* **Yama `0016` ([0016-local-agdc-planescaler-bgra-and-nvmtl-live-telemetry.patch](file:///Users/mac/tahoe-perf/gpu/patches/wtlintelgfx/0016-local-agdc-planescaler-bgra-and-nvmtl-live-telemetry.patch)):**
+  1. `XeGfxAGDC` (`nvrm-agdc-k5.h`): `e+0x34/0x38` ve `e+0x1bc/0x1c0` alanları Apple ICL BGRA düzenine (`0x10000` / `2`) düzeltildi → her karedeki fazladan tam ekran `GPUPass` kaldırılır.
+  2. `NVMTLDriver`: Canlı röntgen telemetrisi (`NVMTL-SURF`, `NVMTL-STAT`, `NVMTL-PASS` — `nvlog_raw` üzerinden `/usr/bin/log show` ile okunabilir) eklendi; kalan her milisaniye (`sub_us`, `wait_us`, `opt_res`, `opt_up`, `surfin`, `hc`, `arena` ve en yavaş GPU pass'ları) kesin olarak görülecek.
+* **Durum:** `XeGfxAGDC.kext` + `NVMTLDriver` derlendi; `sudo bash /Users/mac/tahoe-perf/scripts/xegfx-performans-kur.sh && sudo reboot` ile kurulum + canlı ölçüm bekleniyor.

@@ -1,0 +1,214 @@
+From a89fbe9d28f541c9dfd812f44af276ca1102eca3 Mon Sep 17 00:00:00 2001
+From: Mac <mac@192.168.1.21>
+Date: Wed, 2 Dec 2026 23:53:40 -0800
+Subject: [PATCH] fix(agdc,0016): Apple ICL BGRA plane-scaler group 0x10000/2
+ (eliminates per-frame GPUPass) + live NVMTL-STAT/SURF/PASS telemetry
+
+---
+ kexts/XeGfxAGDC/nvrm-agdc-k5.h |  8 ++--
+ plugin/NVMTLDevice.m           |  6 +++
+ plugin/NVMTLEventSync.m        |  2 +
+ plugin/NVMTLObjects.m          |  3 ++
+ plugin/nvmtl_vk.c              | 72 ++++++++++++++++++++++++++++++----
+ 5 files changed, 80 insertions(+), 11 deletions(-)
+
+diff --git a/kexts/XeGfxAGDC/nvrm-agdc-k5.h b/kexts/XeGfxAGDC/nvrm-agdc-k5.h
+index 92d94e7..0d3fef6 100644
+--- a/kexts/XeGfxAGDC/nvrm-agdc-k5.h
++++ b/kexts/XeGfxAGDC/nvrm-agdc-k5.h
+@@ -102,12 +102,12 @@ static inline void nvk5_fill_planescaler(struct NVAGDCFBExtCap *c, const uint32_
+     nvk5_put32(e, 0x004, nvk5_bgra_on ? 1u : 0u);
+     nvk5_put32(e, 0x01c, 1);
+     nvk5_put32(e, 0x024, h); nvk5_put32(e, 0x028, w); nvk5_put32(e, 0x02c, h); nvk5_put32(e, 0x030, w);
+-    nvk5_put32(e, 0x034, 0x70007);
+-    nvk5_put32(e, 0x038, 0);
++    nvk5_put32(e, 0x034, nvk5_bgra_on ? 0x10000u : 0x70007u);
++    nvk5_put32(e, 0x038, nvk5_bgra_on ? 2u : 0u);
+     nvk5_put32(e, 0x1a4, 1);
+     nvk5_put32(e, 0x1ac, h); nvk5_put32(e, 0x1b0, w); nvk5_put32(e, 0x1b4, h); nvk5_put32(e, 0x1b8, w);
+-    nvk5_put32(e, 0x1bc, 0x70007);
+-    nvk5_put32(e, 0x1c0, 0);
++    nvk5_put32(e, 0x1bc, nvk5_bgra_on ? 0x10000u : 0x70007u);
++    nvk5_put32(e, 0x1c0, nvk5_bgra_on ? 2u : 0u);
+ }
+ 
+ // Display pipe colour stages matching Apple ICL built-in panel: type 1 = CSC matrix (-1..1), types 2 & 4 = 1024-entry LUTs.
+diff --git a/plugin/NVMTLDevice.m b/plugin/NVMTLDevice.m
+index 9b9a2ab..7b7a780 100644
+--- a/plugin/NVMTLDevice.m
++++ b/plugin/NVMTLDevice.m
+@@ -1156,6 +1156,12 @@ static void nvmtl_ws_surf_keep_touch(NVMTLTexture *root) {
+     t->_optShadow = nvmtl_opt_shadow_want(surf, plane, w, h, vkf, d.usage) ? YES : NO;
+     if (nvmtl_surface_image_create(t, surf, plane, (uint32_t)w, (uint32_t)h, vkf, bpp, a8, wantStex)) {
+         nvlog("newTextureWithDescriptor:iosurface:plane: image create FAILED (%zux%zu)", w, h); return nil; }
++    { static int ws = -1; static _Atomic uint32_t ns;
++      if (ws < 0) ws = (getprogname() && !strcmp(getprogname(), "WindowServer")) ? 1 : 0;
++      if (ws && surf && w >= 512 && h >= 512 && atomic_fetch_add(&ns, 1) < 32)
++          nvlog_raw("NVMTL-SURF: sid=%u %zux%zu mtl=%lu vk=%u usage=0x%lx opt=%d host=%d",
++                    (unsigned)IOSurfaceGetID(surf), w, h, (unsigned long)d.pixelFormat, vkf, (unsigned long)d.usage,
++                    t->_optShadow ? 1 : 0, t->_hostImg ? 1 : 0); }
+     t->_q = nvmtl_device_queue();
+     t->_surf = surf; if (surf) { CFRetain(surf); t->_surfOwned = YES; }
+     t->_plane = plane;
+diff --git a/plugin/NVMTLEventSync.m b/plugin/NVMTLEventSync.m
+index 426aeb2..755d01b 100644
+--- a/plugin/NVMTLEventSync.m
++++ b/plugin/NVMTLEventSync.m
+@@ -329,8 +329,10 @@ - (void)nvmtlSealPartWithSignal:(id)event value:(uint64_t)value restart:(BOOL)re
+     if (!_parts) _parts = [NSMutableArray new];
+     nvmtl_g79_flush(self);
+     if (_c.cb && _surfDirty.count) {
++        extern void nvmtl_xt_note_opt_res(void);
+         for (NVMTLTexture *r in _surfDirty) {
+             if (r->_optShadow && r->_hostBuf.buf) {
++                nvmtl_xt_note_opt_res();
+                 nvmtl_vk_cmd_opt_resolve(&_c, &r->_i, &r->_hostBuf, r->_optRow);
+                 if (r->_surf) r->_optGen = nvmtl_opt_gen_bump((uint32_t)IOSurfaceGetID(r->_surf));
+             }
+diff --git a/plugin/NVMTLObjects.m b/plugin/NVMTLObjects.m
+index 22b76b7..c099030 100644
+--- a/plugin/NVMTLObjects.m
++++ b/plugin/NVMTLObjects.m
+@@ -1090,6 +1090,8 @@ static void nvmtl_surface_in_for_cb(NVMTLCommandBuffer *cb, NVMTLTexture *t) {
+         if (cb && [cb->_surfOverwrites containsObject:r]) return;
+         if (nvmtl_surface_pending_write(cb, r)) return;
+         if (cb && cb->_c.cb && !cb->_c.in_rp && r->_hostBuf.buf) {
++            extern void nvmtl_xt_note_opt_up(void);
++            nvmtl_xt_note_opt_up();
+             nvmtl_vk_cmd_opt_upload(&cb->_c, &r->_i, &r->_hostBuf, r->_optRow);
+             r->_surfSeed = curSeed; r->_surfSynced = YES; r->_optGen = curGen;
+             return;
+@@ -1348,6 +1350,7 @@ - (void)nvmtlSurfaceIn {
+     IOSurfaceUnlock(r->_surf, kIOSurfaceLockReadOnly, NULL);
+     if (rc) { nvlog("G13 surface-in: upload FAILED (%ux%u) — retried at the next use", r->_i.w, r->_i.h); return; }
+     r->_surfSeed = seed; r->_surfSynced = YES; r->_surfGen = vgen; if (r->_optShadow) r->_optGen = ogen;
++    { extern void nvmtl_xt_note_surfin(void); nvmtl_xt_note_surfin(); }
+     g_surfin_copy++; if (r->_vramOn) nvmtl_vram_tag_set(r->_surf, r->_plane, seed);
+     static unsigned n; if (n++ < 6 || n % 2000 == 0) nvlog("G13 surface-in #%u: %ux%u surface %p seed %u uploaded", n, r->_i.w, r->_i.h, (void *)r->_surf, seed);
+     }
+diff --git a/plugin/nvmtl_vk.c b/plugin/nvmtl_vk.c
+index 84ddfaa..f8adc6e 100644
+--- a/plugin/nvmtl_vk.c
++++ b/plugin/nvmtl_vk.c
+@@ -6031,6 +6031,40 @@ static int nvmtl_counter_flush(nvk_cmdbuf *c);
+ static void nvmtl_counter_retire(nvk_cmdbuf *c);
+ static int nvmtl_counter_reset_finish(nvk_cmdbuf *c, VkCommandBuffer *reset);
+ static int g_pt_left; static uint64_t g_pt_seq;
++static _Atomic uint64_t g_hc_hits, g_hc_misses;
++static _Atomic uint64_t g_xt_subs, g_xt_sub_us, g_xt_wait_us, g_xt_wait_max, g_xt_opt_res, g_xt_opt_up, g_xt_surfin_sync;
++void nvmtl_xt_note_opt_res(void) { atomic_fetch_add(&g_xt_opt_res, 1); }
++void nvmtl_xt_note_opt_up(void)  { atomic_fetch_add(&g_xt_opt_up, 1); }
++void nvmtl_xt_note_surfin(void)  { atomic_fetch_add(&g_xt_surfin_sync, 1); }
++static void nvmtl_xt_maybe_report(void)
++{
++    static int ws = -1;
++    if (ws < 0) ws = (getprogname() && !strcmp(getprogname(), "WindowServer")) ? 1 : 0;
++    if (!ws) return;
++    static _Atomic uint64_t last_ns;
++    const uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
++    uint64_t prev = atomic_load(&last_ns);
++    if (now - prev < 2000000000ull) return;
++    if (!atomic_compare_exchange_strong(&last_ns, &prev, now)) return;
++    static uint64_t t_start;
++    if (!t_start) t_start = now;
++    if (now - t_start > 90000000000ull && access("/tmp/nvmtl-stat", F_OK) != 0) return;
++    const uint64_t subs = atomic_exchange(&g_xt_subs, 0);
++    const uint64_t sub_us = atomic_exchange(&g_xt_sub_us, 0);
++    const uint64_t wait_us = atomic_exchange(&g_xt_wait_us, 0);
++    const uint64_t wait_max = atomic_exchange(&g_xt_wait_max, 0);
++    const uint64_t opt_res = atomic_exchange(&g_xt_opt_res, 0);
++    const uint64_t opt_up = atomic_exchange(&g_xt_opt_up, 0);
++    const uint64_t surfin = atomic_exchange(&g_xt_surfin_sync, 0);
++    if (!subs && !opt_res && !surfin) return;
++    extern void nvlog_raw(const char *fmt, ...);
++    nvlog_raw("NVMTL-STAT: subs=%llu avg_sub=%llu_us avg_wait=%llu_us max_wait=%llu_us opt_res=%llu opt_up=%llu surfin=%llu hc=%llu/%llu arena=%llu/%llu",
++              (unsigned long long)subs, (unsigned long long)(subs ? sub_us / subs : 0),
++              (unsigned long long)(subs ? wait_us / subs : 0), (unsigned long long)wait_max,
++              (unsigned long long)opt_res, (unsigned long long)opt_up, (unsigned long long)surfin,
++              (unsigned long long)atomic_load(&g_hc_hits), (unsigned long long)atomic_load(&g_hc_misses),
++              (unsigned long long)g_arena_allocs, (unsigned long long)g_arena_blocks_made);
++}
+ void nvmtl_vk_pt_note(nvk_cmdbuf *c, uint32_t fs)
+ {
+     if (!c || !c->pt_open || !c->pt_pool || c->pt_n >= 128 || !fs) return;
+@@ -6038,9 +6072,19 @@ void nvmtl_vk_pt_note(nvk_cmdbuf *c, uint32_t fs)
+ }
+ int nvmtl_pt_armed(void)
+ {
+-    static uint64_t next; uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+-    if (g_pt_left <= 0 && now >= next) { next = now + 250000000ull;
+-        if (access("/tmp/nvmtl-passtime-request", F_OK) == 0) { unlink("/tmp/nvmtl-passtime-request"); g_pt_left = 400; nvlog("passtime: ARMED for 400 passes"); } }
++    static uint64_t next; static long last_mt = -1;
++    uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
++    if (g_pt_left <= 0 && now >= next) {
++        next = now + 250000000ull;
++        struct stat st;
++        if (stat("/tmp/nvmtl-passtime-request", &st) == 0 && (long)st.st_mtime != last_mt) {
++            last_mt = (long)st.st_mtime;
++            (void)unlink("/tmp/nvmtl-passtime-request");
++            g_pt_left = 120;
++            extern void nvlog_raw(const char *fmt, ...);
++            nvlog_raw("NVMTL-PASS: ARMED for 120 passes");
++        }
++    }
+     return g_pt_left > 0;
+ }
+ void nvmtl_vk_cmd_end_render(nvk_cmdbuf *c) {
+@@ -6268,7 +6312,10 @@ int nvmtl_vk_submit_begin_at(nvk_cmdbuf *c, nvmtl_inflight *f, const char *who)
+     nvmtl_wit_control(wseq);
+     const uint64_t sE = nvmtl_perf_now();
+     if (pt[0]) { pt[1] = pt[0] + (sA - pt[0]) + (sD - sC); pt[2] = pt[1] + (sB - sA) + (sE - sD); pt[3] = pt[2] + (sC - sB); }
++    const uint64_t qsub0 = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+     result = g_state == 1 ? pvkQueueSubmit(g_queue, 1, &si, fence) : VK_ERROR_DEVICE_LOST;
++    const uint64_t qsub_us = (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - qsub0) / 1000ull;
++    atomic_fetch_add(&g_xt_sub_us, qsub_us);
+     pthread_mutex_unlock(&nvmtl_submit_mutex);
+     pt[4] = nvmtl_perf_now();
+     g_cmd_submitted++;
+@@ -6311,8 +6358,14 @@ int nvmtl_vk_submit_finish(nvmtl_inflight *f)
+         }
+     }
+     pt[5] = nvmtl_perf_now();
+-    atomic_fetch_add(&g_submit_wait_ns, clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - w0);
++    const uint64_t wait_ns_now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - w0;
++    const uint64_t wait_us_now = wait_ns_now / 1000ull;
++    atomic_fetch_add(&g_submit_wait_ns, wait_ns_now);
+     atomic_fetch_add(&g_submit_waits, 1);
++    atomic_fetch_add(&g_xt_subs, 1);
++    atomic_fetch_add(&g_xt_wait_us, wait_us_now);
++    { uint64_t cur = atomic_load(&g_xt_wait_max); while (wait_us_now > cur && !atomic_compare_exchange_weak(&g_xt_wait_max, &cur, wait_us_now)) {} }
++    nvmtl_xt_maybe_report();
+     if (waited_ms > g_slow_submit_ms) {
+         g_slow_submit_ms = waited_ms;
+         if (waited_ms >= 1000)
+@@ -6356,11 +6409,16 @@ int nvmtl_vk_submit_finish(nvmtl_inflight *f)
+             static FILE *pf; if (!pf) { char fp[512]; const char *td = getenv("TMPDIR"); snprintf(fp, sizeof fp, "%s/nvmtl-passtime-%d.log", td && *td ? td : "/tmp", (int)getpid()); pf = fopen(fp, "a"); }
+             const double us = g_lim.timestampPeriod / 1000.0; const uint64_t mask = g_timestamp_bits >= 64 ? ~0ull : ((1ull << g_timestamp_bits) - 1);
+             const uint64_t seq = ++g_pt_seq;
+-            for (unsigned i = 0; pf && i < n; i++) {
++            static _Atomic uint32_t g_pt_raw_n;
++            extern void nvlog_raw(const char *fmt, ...);
++            for (unsigned i = 0; i < n; i++) {
+                 const double gpu = (double)((r[2 * i + 1] - r[2 * i]) & mask) * us;
+                 const double gap = i ? (double)((r[2 * i] - r[2 * i - 1]) & mask) * us : 0.0;
+-                fprintf(pf, "cb %llu pass %u %ux%u fmt %u gpu_us %.1f gap_us %.1f fs %08x %08x %08x %08x\n", (unsigned long long)seq, i, c->pt_w[i], c->pt_h[i], c->pt_f[i], gpu, gap,
++                if (pf) fprintf(pf, "cb %llu pass %u %ux%u fmt %u gpu_us %.1f gap_us %.1f fs %08x %08x %08x %08x\n", (unsigned long long)seq, i, c->pt_w[i], c->pt_h[i], c->pt_f[i], gpu, gap,
+                         c->pt_fs[i][0], c->pt_fs[i][1], c->pt_fs[i][2], c->pt_fs[i][3]);
++                if (gpu >= 100.0 && atomic_fetch_add(&g_pt_raw_n, 1) < 60)
++                    nvlog_raw("NVMTL-PASS: cb=%llu p=%u %ux%u fmt=%u gpu=%.1f_us gap=%.1f_us fs=%08x",
++                              (unsigned long long)seq, i, c->pt_w[i], c->pt_h[i], c->pt_f[i], gpu, gap, c->pt_fs[i][0]);
+             }
+             if (pf) fflush(pf);
+         }
+@@ -6893,7 +6951,7 @@ int nvmtl_vk_surface_host_import(void *base, size_t alloc, nvk_buffer *out)
+ typedef struct { IOSurfaceRef surf; uint32_t id; void *base; size_t alloc; nvk_buffer b; int refs; uint64_t idle; } nvmtl_hc_ent;
+ static nvmtl_hc_ent g_hc[NVMTL_HC_SLOTS];
+ static pthread_mutex_t g_hc_lock = PTHREAD_MUTEX_INITIALIZER;
+-static _Atomic uint64_t g_hc_hits, g_hc_misses, g_hc_evicted, g_hc_full;
++static _Atomic uint64_t g_hc_evicted, g_hc_full;
+ static int nvmtl_hc_on(void)
+ {
+     static int on = -1;
+-- 
+2.50.1 (Apple Git-155)
+
