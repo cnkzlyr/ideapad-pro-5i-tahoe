@@ -88,6 +88,7 @@ case "${1:-kur}" in
     [ -f "$NEWPL" ] || { echo "HATA: $NEWPL bulunamadı."; exit 1; }
     grep -a -q "96-slot IOSurfaceID cache" "$NEWPL" || { echo "HATA: NVMTLDriver içinde Yama 0015 (IOSurface host-import cache) yok!"; exit 1; }
     grep -a -q "arena: image memory" "$NEWPL" || { echo "HATA: NVMTLDriver içinde Yama 0015 (64 MiB image arena) yok!"; exit 1; }
+    grep -a -q "COPIED read-only" "$NEWPL" || echo "UYARI: NVMTLDriver içinde Yama 0017 (RO hostPtr + dirty-rect opt_resolve + desc recycle) yok."
     BK="$D/userland-backup-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$BK"
     cp -p "$PL" "$BK/NVMTLDriver"
@@ -99,7 +100,7 @@ case "${1:-kur}" in
     mv -f "$PL.new" "$PL"
     xattr -cr "$GB" 2>/dev/null || true
     codesign -s - -f "$GB" >/dev/null 2>&1 || true
-    echo "✓ NVMTLDriver (Yama 0015: 96-yuva IOSurface cache + opt-shadow pool + 64 MiB image arena) kuruldu."
+    echo "✓ NVMTLDriver (Yama 0015-0017: host cache + arena + RO SubmitAhead + dirty-rect opt_resolve + desc recycle) kuruldu."
     if [ -f "$NEWVK" ] && grep -a -q "XEMTL_PTR_PUSH" "$NEWVK"; then
       cp "$NEWVK" "$VK.new"
       chown root:wheel "$VK.new"
