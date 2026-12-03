@@ -1,0 +1,517 @@
+From 4c241d5e8f6734e19b7885393cc6ec2fc4597975 Mon Sep 17 00:00:00 2001
+From: Mac <mac@192.168.1.21>
+Date: Wed, 2 Dec 2026 23:30:35 -0800
+Subject: [PATCH] local: 96-slot IOSurface host-import cache, 2s
+ strong-retained WS surface/opt-shadow pool, 64 MiB image arena, high-QoS
+ execution queue
+
+---
+ plugin/NVMTLDevice.m    |  45 +++++--
+ plugin/NVMTLEventSync.m |   2 +-
+ plugin/NVMTLObjects.m   |   4 +-
+ plugin/nvmtl_vk.c       | 260 +++++++++++++++++++++++++++++++++++++---
+ plugin/nvmtl_vk.h       |   4 +-
+ 5 files changed, 290 insertions(+), 25 deletions(-)
+
+diff --git a/plugin/NVMTLDevice.m b/plugin/NVMTLDevice.m
+index 56c0120..9b9a2ab 100644
+--- a/plugin/NVMTLDevice.m
++++ b/plugin/NVMTLDevice.m
+@@ -1017,7 +1017,7 @@ static int nvmtl_surface_image_create(NVMTLTexture *t, IOSurfaceRef surf, NSUInt
+         size_t row = IOSurfaceGetBytesPerRow(surf), sh = IOSurfaceGetHeight(surf), alloc = IOSurfaceGetAllocSize(surf);
+         if ((size_t)w * (bpp ? bpp : 4) <= row && h <= sh && (row % (bpp ? bpp : 4)) == 0
+             && row * (h - 1) + (size_t)w * (bpp ? bpp : 4) <= alloc
+-            && !nvmtl_vk_surface_host_import(IOSurfaceGetBaseAddress(surf), alloc, &t->_hostBuf)) {
++            && !nvmtl_vk_surface_host_get(surf, &t->_hostBuf)) {
+             if (!nvmtl_vk_image_create_opt_shadow(w, h, vkf, bpp, a8, stex, &t->_i)) {
+                 t->_hostState = 1; t->_hostImg = NO; t->_optRow = row;
+                 t->_surfSeed = 0; t->_surfSynced = NO;
+@@ -1027,7 +1027,8 @@ static int nvmtl_surface_image_create(NVMTLTexture *t, IOSurfaceRef surf, NSUInt
+                     nvlog("surface %u %ux%u pitch %zu -> Tile4+CCS opt-shadow (inline GPU resolve)", (unsigned)IOSurfaceGetID(surf), w, h, row);
+                 return 0;
+             }
+-            nvmtl_vk_buffer_destroy(&t->_hostBuf); t->_hostState = 0;
++            if (!nvmtl_vk_surface_host_put(&t->_hostBuf)) nvmtl_vk_buffer_destroy(&t->_hostBuf);
++            t->_hostState = 0;
+         }
+         t->_optShadow = NO;
+     }
+@@ -1036,14 +1037,15 @@ static int nvmtl_surface_image_create(NVMTLTexture *t, IOSurfaceRef surf, NSUInt
+     if (surf && plane == 0 && IOSurfaceGetPlaneCount(surf) <= 1 && nvmtl_vk_surface_host_on()) {
+         size_t row = IOSurfaceGetBytesPerRow(surf), sh = IOSurfaceGetHeight(surf);
+         if ((size_t)w * (bpp ? bpp : 4) <= row && h <= sh && row % 32 == 0
+-            && !nvmtl_vk_surface_host_import(IOSurfaceGetBaseAddress(surf), IOSurfaceGetAllocSize(surf), &t->_hostBuf)) {
++            && !nvmtl_vk_surface_host_get(surf, &t->_hostBuf)) {
+             if (!nvmtl_vk_image_create_buffer_alias(w, h, vkf, bpp, a8, stex, 1, &t->_hostBuf, 0, row, &t->_i)) {
+                 t->_hostState = 1; t->_hostImg = YES; t->_surfSeed = IOSurfaceGetSeed(surf); t->_surfSynced = YES;
+                 static unsigned n; if (n++ < 8 || n % 2000 == 0)
+                     nvlog("surface %u %ux%u pitch %zu -> an image in the surface's own pages (no copies)", (unsigned)IOSurfaceGetID(surf), w, h, row);
+                 return 0;
+             }
+-            nvmtl_vk_buffer_destroy(&t->_hostBuf); t->_hostState = 0;
++            if (!nvmtl_vk_surface_host_put(&t->_hostBuf)) nvmtl_vk_buffer_destroy(&t->_hostBuf);
++            t->_hostState = 0;
+         }
+     }
+     // </wtl>
+@@ -1067,7 +1069,7 @@ static int nvmtl_opt_shadow_want(IOSurfaceRef surf, NSUInteger plane, size_t w,
+     static int ws = -1;
+     if (ws < 0) ws = (getprogname() && !strcmp(getprogname(), "WindowServer") && !getenv("NVMTL_NO_OPT_SHADOW")) ? 1 : 0;
+     if (!ws || !surf || plane != 0 || IOSurfaceGetPlaneCount(surf) > 1 || !nvmtl_vk_surface_host_on()) return 0;
+-    if (!(usage & MTLTextureUsageRenderTarget)) return 0;
++    if (usage != 0 && !(usage & MTLTextureUsageRenderTarget)) return 0;
+     if (vkf != VK_FORMAT_B8G8R8A8_UNORM && vkf != VK_FORMAT_B8G8R8A8_SRGB
+         && vkf != VK_FORMAT_R8G8B8A8_UNORM && vkf != VK_FORMAT_R8G8B8A8_SRGB) return 0;
+     // Only full-screen compositor/scanout surfaces (>= 2560x1600, e.g. 2880x1800).
+@@ -1083,6 +1085,30 @@ static int nvmtl_opt_shadow_want(IOSurfaceRef surf, NSUInteger plane, size_t w,
+ 
+ static char nvmtl_surface_cache_key;
+ static char nvmtl_opt_cache_key;
++// local: keep WindowServer's recently wrapped IOSurface root textures strongly retained for 2 s
++// (called under @synchronized(self)) so cache/optCache stay hot across frames instead of destroying
++// and recreating VkImages (and 21 MB Tile4+CCS opt-shadow backings + 20.7 MB re-uploads) every frame.
++#define NVMTL_WS_KEEP_N 64
++#define NVMTL_WS_KEEP_TTL_NS 2000000000ull
++static struct { __strong NVMTLTexture *tex; uint64_t ts; } g_ws_surf_keep[NVMTL_WS_KEEP_N];
++static void nvmtl_ws_surf_keep_touch(NVMTLTexture *root) {
++    static int ws = -1;
++    if (ws < 0) ws = (getprogname() && !strcmp(getprogname(), "WindowServer")) ? 1 : 0;
++    if (!ws || !root) return;
++    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++    int hit = -1, empty = -1, oldest = 0;
++    for (int i = 0; i < NVMTL_WS_KEEP_N; i++) {
++        if (g_ws_surf_keep[i].tex == root) { hit = i; break; }
++        if (g_ws_surf_keep[i].tex && now - g_ws_surf_keep[i].ts > NVMTL_WS_KEEP_TTL_NS) {
++            g_ws_surf_keep[i].tex = nil; g_ws_surf_keep[i].ts = 0;
++        }
++        if (!g_ws_surf_keep[i].tex && empty < 0) empty = i;
++        if (g_ws_surf_keep[i].ts < g_ws_surf_keep[oldest].ts) oldest = i;
++    }
++    int slot = hit >= 0 ? hit : (empty >= 0 ? empty : oldest);
++    g_ws_surf_keep[slot].tex = root;
++    g_ws_surf_keep[slot].ts = now;
++}
+ - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d iosurface:(IOSurfaceRef)surf plane:(NSUInteger)plane {
+     @synchronized(self) {
+         NSMapTable *cache = objc_getAssociatedObject(self, &nvmtl_surface_cache_key);
+@@ -1108,7 +1134,10 @@ static int nvmtl_opt_shadow_want(IOSurfaceRef surf, NSUInteger plane, size_t w,
+     NSMapTable *optCache = objc_getAssociatedObject(self, &nvmtl_opt_cache_key);
+     if (!backing && surf && plane == 0 && bpp == 4 && optCache) {
+         NVMTLTexture *opt = [optCache objectForKey:@(IOSurfaceGetID(surf))];
+-        if (opt && opt->_optShadow && opt->_surf == surf && opt->_plane == plane && opt->_i.w == w && opt->_i.h == h)
++        if (opt && opt->_optShadow && opt->_surf
++            && IOSurfaceGetID(opt->_surf) == IOSurfaceGetID(surf)
++            && IOSurfaceGetAllocSize(opt->_surf) == IOSurfaceGetAllocSize(surf)
++            && opt->_plane == plane && opt->_i.w == w && opt->_i.h == h)
+             backing = opt;
+     }
+     // Failed BAR imports use a private image. Repeated wrappers of the same
+@@ -1116,6 +1145,7 @@ static int nvmtl_opt_shadow_want(IOSurfaceRef surf, NSUInteger plane, size_t w,
+     // whether a wrapper reads it or writes it (the image is made writable).
+     // Weak entries do not pin the image after the application's last wrapper.
+     if (backing && !backing->_vramOn) {
++        nvmtl_ws_surf_keep_touch(backing);
+         NVMTLTexture *alias = (NVMTLTexture *)[backing newTextureViewWithPixelFormat:d.pixelFormat];
+         if (alias) {
+             alias->_viewParent = nil; alias->_usage = d.usage; alias->_ropt = t->_ropt; alias->_fbo = t->_fbo;
+@@ -1133,11 +1163,12 @@ static int nvmtl_opt_shadow_want(IOSurfaceRef surf, NSUInteger plane, size_t w,
+     t->_stex = t->_i.storage != 0;
+     t->_usage = d.usage;
+     nvmtl_texture_desc_swizzle(t, d);
+-    if (key && !t->_vramOn) [cache setObject:t forKey:key];
++    if (key && !t->_vramOn) { [cache setObject:t forKey:key]; nvmtl_ws_surf_keep_touch(t); }
+     if (t->_optShadow && surf) {
+         if (!optCache) { optCache = [NSMapTable strongToWeakObjectsMapTable];
+             objc_setAssociatedObject(self, &nvmtl_opt_cache_key, optCache, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+         [optCache setObject:t forKey:@(IOSurfaceGetID(surf))];
++        nvmtl_ws_surf_keep_touch(t);
+     }
+     nvlog("newTextureWithDescriptor:iosurface:%p plane:%lu -> %p (%zux%zu fmt %lu)",
+           (void *)surf, (unsigned long)plane, (__bridge void *)t, w, h, (unsigned long)d.pixelFormat);
+diff --git a/plugin/NVMTLEventSync.m b/plugin/NVMTLEventSync.m
+index 8c3779f..426aeb2 100644
+--- a/plugin/NVMTLEventSync.m
++++ b/plugin/NVMTLEventSync.m
+@@ -790,7 +790,7 @@ static void nvmtl_ahead_kick(void) {
+ static void nvmtl_pump_buffers(void) {
+     static dispatch_once_t once; static dispatch_queue_t worker;
+     const BOOL async = nvmtl_async_commit_on();
+-    if (async) dispatch_once(&once, ^{ worker = dispatch_queue_create("nvmtl.execution", DISPATCH_QUEUE_SERIAL); });
++    if (async) dispatch_once(&once, ^{ worker = dispatch_queue_create("nvmtl.execution", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0)); });
+     if (!async) { nvmtl_vk_clock_refresh(); nvmtl_pump_buffers_sync(); return; }
+     @synchronized ([NVMTLCommandBuffer class]) {
+         if (!nvmtl_pending_buffers.count) return;
+diff --git a/plugin/NVMTLObjects.m b/plugin/NVMTLObjects.m
+index 479b64c..22b76b7 100644
+--- a/plugin/NVMTLObjects.m
++++ b/plugin/NVMTLObjects.m
+@@ -1235,7 +1235,7 @@ - (void)dealloc {
+     if (!_parent) nvmtl_vk_image_destroy(&_i);
+     if (_stTwin.img) nvmtl_vk_image_destroy(&_stTwin);
+     if (!_parent && _vramOn) { nvmtl_vk_buffer_destroy(&_vramBuf); _vramOn = NO; }
+-    if (!_parent && _hostState > 0) { nvmtl_vk_buffer_destroy(&_hostBuf); _hostState = 0; }
++    if (!_parent && _hostState > 0) { if (!nvmtl_vk_surface_host_put(&_hostBuf)) nvmtl_vk_buffer_destroy(&_hostBuf); _hostState = 0; }
+     if (_surfOwned && _surf) CFRelease(_surf);
+     if (_subHeap) { NVMTLHeap *h = _subHeap; NSUInteger c = _subCharge; _subHeap = nil; _subCharge = 0;
+                     if (_subPlaced && c) { _subPlaced = NO; [h nvmtlGiveRange:_heapOffset length:c]; }
+@@ -1291,7 +1291,7 @@ static int nvmtl_surface_host_xfer(NVMTLTexture *r, size_t row, int to_image) {
+     if (r->_hostState < 0 || !nvmtl_vk_surface_host_on() || IOSurfaceGetPlaneCount(r->_surf) > 1) return -1;
+     void *b0 = IOSurfaceGetBaseAddress(r->_surf);
+     if (!r->_hostState) {
+-        if (nvmtl_vk_surface_host_import(b0, IOSurfaceGetAllocSize(r->_surf), &r->_hostBuf)) {
++        if (nvmtl_vk_surface_host_get(r->_surf, &r->_hostBuf)) {
+             r->_hostState = -1; static unsigned nr; if (nr++ < 6) nvlog("surface host import refused (%ux%u surface %u) - staged copies", r->_i.w, r->_i.h, (unsigned)IOSurfaceGetID(r->_surf));
+             return -1; }
+         r->_hostState = 1;
+diff --git a/plugin/nvmtl_vk.c b/plugin/nvmtl_vk.c
+index 1f1afd5..84ddfaa 100644
+--- a/plugin/nvmtl_vk.c
++++ b/plugin/nvmtl_vk.c
+@@ -1894,6 +1894,134 @@ static VkResult nvmtl_vk_alloc_image_mem(const VkMemoryRequirements *mr, VkDevic
+     }
+     return r;
+ }
++/* local: 64 MiB device-local image arena (ArrowWhatever 0031).
++   ANV includes every VkDeviceMemory BO in every execbuffer; suballocating images <= 8 MiB from 64 MiB blocks
++   drastically reduces kernel execbuffer validation/pinning and gem_create/mmap churn in WindowServer. */
++typedef struct nvmtl_arena_range { uint64_t off, size; struct nvmtl_arena_range *next; } nvmtl_arena_range;
++typedef struct nvmtl_arena { VkDeviceMemory mem; uint32_t mt; uint64_t size, live_bytes; unsigned live; nvmtl_arena_range *free; struct nvmtl_arena *next; } nvmtl_arena;
++#define NVMTL_ARENA_BLOCK (64ull << 20)
++#define NVMTL_ARENA_MAX   (8ull << 20)
++static nvmtl_arena *g_arenas;
++static pthread_mutex_t g_arena_mu = PTHREAD_MUTEX_INITIALIZER;
++static uint64_t g_arena_allocs, g_arena_frees, g_arena_blocks_made, g_arena_blocks_freed, g_arena_misses;
++static int nvmtl_arena_on(void)
++{
++    static int on = -1;
++    if (on < 0) {
++        const char *e = getenv("XEMTL_NO_ARENA");
++        on = !(e && e[0] == '1') && access("/Library/GPUBundles/.xemtl-no-arena", F_OK) != 0;
++        nvlog("arena: image memory %s (%llu MiB blocks, images up to %llu MiB)", on ? "SUBALLOCATED" : "one allocation per image",
++              NVMTL_ARENA_BLOCK >> 20, NVMTL_ARENA_MAX >> 20);
++    }
++    return on;
++}
++static uint64_t nvmtl_arena_take_locked(nvmtl_arena *a, uint64_t size, uint64_t align)
++{
++    for (nvmtl_arena_range **pp = &a->free; *pp; pp = &(*pp)->next) {
++        nvmtl_arena_range *r = *pp;
++        const uint64_t at = (r->off + align - 1) & ~(align - 1);
++        if (at + size > r->off + r->size) continue;
++        const uint64_t end = r->off + r->size;
++        if (at > r->off) {
++            const uint64_t head = at - r->off;
++            if (at + size < end) {
++                nvmtl_arena_range *t = (nvmtl_arena_range *)malloc(sizeof *t);
++                if (!t) return UINT64_MAX;
++                t->off = at + size; t->size = end - (at + size); t->next = r->next; r->next = t;
++            }
++            r->size = head;
++        } else if (at + size < end) { r->off = at + size; r->size = end - (at + size); }
++        else { *pp = r->next; free(r); }
++        a->live++; a->live_bytes += size;
++        return at;
++    }
++    return UINT64_MAX;
++}
++static void nvmtl_arena_give_locked(nvmtl_arena *a, uint64_t off, uint64_t size)
++{
++    nvmtl_arena_range **pp = &a->free;
++    while (*pp && (*pp)->off < off) pp = &(*pp)->next;
++    nvmtl_arena_range *next = *pp, *prev = NULL;
++    for (nvmtl_arena_range *r = a->free; r && r != next; r = r->next) prev = r;
++    if (prev && prev->off + prev->size == off) {
++        prev->size += size;
++        if (next && prev->off + prev->size == next->off) { prev->size += next->size; prev->next = next->next; free(next); }
++    } else if (next && off + size == next->off) { next->off = off; next->size += size; }
++    else {
++        nvmtl_arena_range *r = (nvmtl_arena_range *)malloc(sizeof *r);
++        if (r) { r->off = off; r->size = size; r->next = next; *pp = r; }
++    }
++    a->live--; a->live_bytes -= size;
++}
++static int nvmtl_arena_alloc(const VkMemoryRequirements *mr, nvmtl_arena **ar, uint64_t *off)
++{
++    if (!nvmtl_arena_on() || mr->size > NVMTL_ARENA_MAX || !mr->size) return -1;
++    const int mt = memtype(mr->memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
++    if (mt < 0) return -1;
++    const uint64_t align = mr->alignment ? mr->alignment : 1;
++    if (align & (align - 1)) return -1;
++    pthread_mutex_lock(&g_arena_mu);
++    for (nvmtl_arena *a = g_arenas; a; a = a->next) {
++        if (a->mt != (uint32_t)mt) continue;
++        const uint64_t at = nvmtl_arena_take_locked(a, mr->size, align);
++        if (at != UINT64_MAX) { g_arena_allocs++; pthread_mutex_unlock(&g_arena_mu); *ar = a; *off = at; return 0; }
++    }
++    pthread_mutex_unlock(&g_arena_mu);
++    nvmtl_arena *a = (nvmtl_arena *)calloc(1, sizeof *a);
++    nvmtl_arena_range *r = (nvmtl_arena_range *)malloc(sizeof *r);
++    if (!a || !r) { free(a); free(r); return -1; }
++    VkMemoryAllocateInfo mai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, NVMTL_ARENA_BLOCK, (uint32_t)mt };
++    if (nvmtl_vk_vram_wall(NVMTL_ARENA_BLOCK, NULL, NULL, NULL, NULL) || pvkAllocateMemory(g_dev, &mai, NULL, &a->mem) != VK_SUCCESS) {
++        free(a); free(r); g_arena_misses++; return -1;
++    }
++    a->mt = (uint32_t)mt; a->size = NVMTL_ARENA_BLOCK; r->off = 0; r->size = NVMTL_ARENA_BLOCK; r->next = NULL; a->free = r;
++    pthread_mutex_lock(&g_arena_mu);
++    const uint64_t at = nvmtl_arena_take_locked(a, mr->size, align);
++    a->next = g_arenas; g_arenas = a; g_arena_blocks_made++;
++    if (at != UINT64_MAX) g_arena_allocs++;
++    pthread_mutex_unlock(&g_arena_mu);
++    if (at == UINT64_MAX) return -1;
++    *ar = a; *off = at; return 0;
++}
++static void nvmtl_arena_free(nvmtl_arena *a, uint64_t off, uint64_t size)
++{
++    VkDeviceMemory drop = VK_NULL_HANDLE;
++    pthread_mutex_lock(&g_arena_mu);
++    nvmtl_arena_give_locked(a, off, size); g_arena_frees++;
++    if (!a->live) {
++        unsigned same = 0;
++        for (nvmtl_arena *b = g_arenas; b; b = b->next) if (b->mt == a->mt) same++;
++        if (same > 1) {
++            for (nvmtl_arena **pp = &g_arenas; *pp; pp = &(*pp)->next) if (*pp == a) { *pp = a->next; break; }
++            drop = a->mem; g_arena_blocks_freed++;
++            for (nvmtl_arena_range *r = a->free, *n; r; r = n) { n = r->next; free(r); }
++            free(a);
++        }
++    }
++    pthread_mutex_unlock(&g_arena_mu);
++    if (drop) pvkFreeMemory(g_dev, drop, NULL);
++}
++static VkResult nvmtl_alloc_opaque_image_mem(const VkMemoryRequirements *mr, void **out, uint32_t *sysmem, const char *what);
++static VkResult nvmtl_image_mem_bind(nvk_image *out, const VkMemoryRequirements *mr, const char *what)
++{
++    nvmtl_arena *a = NULL; uint64_t off = 0;
++    if (!nvmtl_arena_alloc(mr, &a, &off)) {
++        const VkResult r = pvkBindImageMemory(g_dev, (VkImage)out->img, a->mem, off);
++        if (r != VK_SUCCESS) { pthread_mutex_lock(&g_arena_mu); nvmtl_arena_give_locked(a, off, mr->size); pthread_mutex_unlock(&g_arena_mu); return r; }
++        out->mem = a->mem; out->arena = a; out->aoff = off; out->sysmem = 0; out->alloc = mr->size;
++        nvmtl_vk_budget_charge(mr->size);
++        return VK_SUCCESS;
++    }
++    VkResult r = nvmtl_alloc_opaque_image_mem(mr, &out->mem, &out->sysmem, what);
++    if (r != VK_SUCCESS) return r;
++    out->alloc = mr->size;
++    return pvkBindImageMemory(g_dev, (VkImage)out->img, (VkDeviceMemory)out->mem, 0);
++}
++static void nvmtl_image_mem_free(nvk_image *i)
++{
++    if (i->arena) { nvmtl_arena_free((nvmtl_arena *)i->arena, i->aoff, i->alloc); i->arena = NULL; i->aoff = 0; }
++    else if (i->mem) { pvkFreeMemory(g_dev, (VkDeviceMemory)i->mem, NULL); }
++}
+ static VkResult nvmtl_alloc_opaque_image_mem(const VkMemoryRequirements *mr, void **out, uint32_t *sysmem, const char *what)
+ {
+     VkDeviceMemory memory = VK_NULL_HANDLE;
+@@ -1908,8 +2036,8 @@ static void nvmtl_failed_image(nvk_image *image)
+ {
+     if (image->view) pvkDestroyImageView(g_dev, (VkImageView)image->view, NULL);
+     if (image->img) pvkDestroyImage(g_dev, (VkImage)image->img, NULL);
+-    if (image->mem && !image->placed) {
+-        pvkFreeMemory(g_dev, (VkDeviceMemory)image->mem, NULL);
++    if (image->mem && (image->arena || !image->placed)) {
++        nvmtl_image_mem_free(image);
+ 
+         if (!image->sysmem) g_budget_stale = 1;
+     }
+@@ -1952,9 +2080,7 @@ static int nvmtl_vk_image_create_ms_lifetime_body(uint32_t w, uint32_t h, uint32
+     nvmtl_vk_image_mutable(&ici, out);
+     VKCK(nvmtl_opaque_CreateImage(g_dev, &ici, NULL, &out->img), "vkCreateImage(ms)");
+     VkMemoryRequirements mr; pvkGetImageMemoryRequirements(g_dev, out->img, &mr);
+-    VKCK(nvmtl_alloc_opaque_image_mem(&mr, &out->mem, &out->sysmem, "multisample"), "vkAllocateMemory(ms)");
+-    out->alloc = mr.size;
+-    VKCK(pvkBindImageMemory(g_dev, out->img, out->mem, 0), "vkBindImageMemory(ms)");
++    VKCK(nvmtl_image_mem_bind(out, &mr, "multisample"), "vkAllocateMemory/vkBindImageMemory(ms)");
+     VkImageViewCreateInfo vci = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, out->img, mtl_type == 8 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, (VkFormat)vkfmt,
+         { 0, 0, 0, 0 }, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, layers } };
+     VKCK(nvmtl_opaque_CreateImageView(g_dev, &vci, NULL, &out->view), "vkCreateImageView(ms)");
+@@ -1990,9 +2116,7 @@ static int nvmtl_vk_image_create_typed_lifetime_body(uint32_t w, uint32_t h, uin
+     nvmtl_vk_image_mutable(&ici, out);
+     VKCK(nvmtl_opaque_CreateImage(g_dev, &ici, NULL, &out->img), "vkCreateImage");
+     VkMemoryRequirements mr; pvkGetImageMemoryRequirements(g_dev, out->img, &mr);
+-    VKCK(nvmtl_alloc_opaque_image_mem(&mr, &out->mem, &out->sysmem, "colour"), "vkAllocateMemory(image)");
+-    out->alloc = mr.size;
+-    VKCK(pvkBindImageMemory(g_dev, out->img, out->mem, 0), "vkBindImageMemory");
++    VKCK(nvmtl_image_mem_bind(out, &mr, "colour"), "vkAllocateMemory/vkBindImageMemory(image)");
+     VkComponentMapping swz = a8 ? (VkComponentMapping){ VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_R }
+                                 : (VkComponentMapping){ 0, 0, 0, 0 };
+     VkImageViewType viewType = mtl_type == 0 ? VK_IMAGE_VIEW_TYPE_1D : mtl_type == 1 ? VK_IMAGE_VIEW_TYPE_1D_ARRAY : mtl_type == 3 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+@@ -3647,9 +3771,7 @@ static int nvmtl_vk_depth_create_full_lifetime_body(uint32_t w, uint32_t h, uint
+     VKCK(nvmtl_opaque_CreateImage(g_dev, &ici, NULL, &out->img), "vkCreateImage(depth)");
+     out->usage = (uint32_t)ici.usage;
+     VkMemoryRequirements mr; pvkGetImageMemoryRequirements(g_dev, out->img, &mr);
+-    VKCK(nvmtl_alloc_opaque_image_mem(&mr, &out->mem, &out->sysmem, "depth"), "vkAllocateMemory(depth)");
+-    out->alloc = mr.size;
+-    VKCK(pvkBindImageMemory(g_dev, out->img, out->mem, 0), "vkBindImageMemory(depth)");
++    VKCK(nvmtl_image_mem_bind(out, &mr, "depth"), "vkAllocateMemory/vkBindImageMemory(depth)");
+     VkImageViewType vt = out->mtl_type == 3 || out->mtl_type == 8 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : out->mtl_type == 5 ? VK_IMAGE_VIEW_TYPE_CUBE
+                        : out->mtl_type == 6 ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+     VkImageViewCreateInfo vci = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, out->img, vt,
+@@ -6312,7 +6434,7 @@ void nvmtl_vk_image_destroy(nvk_image *i)
+     g_img_gone++;
+     if (i->view) pvkDestroyImageView(g_dev, (VkImageView)i->view, NULL);
+     pvkDestroyImage(g_dev, (VkImage)i->img, NULL);
+-    if (!i->placed && i->mem) { pvkFreeMemory(g_dev, (VkDeviceMemory)i->mem, NULL); g_alloc_bytes -= i->alloc; if (i->sysmem) { g_sys_bytes -= i->alloc; g_sys_align -= (i->alloc + 65535ull) & ~65535ull; } else { g_vram_bytes -= i->alloc; g_img_align -= (i->alloc + 65535ull) & ~65535ull; }    }
++    if ((i->arena || !i->placed) && i->mem) { nvmtl_image_mem_free(i); g_alloc_bytes -= i->alloc; if (i->sysmem) { g_sys_bytes -= i->alloc; g_sys_align -= (i->alloc + 65535ull) & ~65535ull; } else { g_vram_bytes -= i->alloc; g_img_align -= (i->alloc + 65535ull) & ~65535ull; }    }
+     memset(i, 0, sizeof *i);
+ }
+ 
+@@ -6321,7 +6443,7 @@ void nvmtl_vk_res1_stats(uint64_t out[6]) { out[0] = g_res1_off; out[1] = g_res1
+     out[3] = g_res1_off_b >> 20; out[4] = g_res1_on_b >> 20; out[5] = g_res1_calls; }
+ int nvmtl_vk_image_reback(nvk_image *i, int to_sysmem, int a8)
+ {
+-    if (g_state != 1 || !i || !i->img || i->placed || !i->usage || i->vfl || i->samples > 1 || i->mtl_type == 4 || i->mtl_type > 7
++    if (g_state != 1 || !i || !i->img || i->placed || i->arena || !i->usage || i->vfl || i->samples > 1 || i->mtl_type == 4 || i->mtl_type > 7
+         || (i->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) return -1;
+     nvmtl_vk_image_upload_barrier(i);   // migrating the image recreates its memory: drain a pending upload first
+     if (!to_sysmem == !i->sysmem) return 1;
+@@ -6400,7 +6522,7 @@ int nvmtl_vk_mig_batch_end(void)
+ }
+ int nvmtl_vk_image_migrate(nvk_image *i, int to_sysmem, int a8, nvk_image *old_out)
+ {
+-    if (g_state != 1 || !i || !i->img || i->placed || !i->usage || i->vfl || i->samples > 1 || i->mtl_type == 4 || i->mtl_type > 7
++    if (g_state != 1 || !i || !i->img || i->placed || i->arena || !i->usage || i->vfl || i->samples > 1 || i->mtl_type == 4 || i->mtl_type > 7
+         || (i->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) return -1;
+     if (!to_sysmem == !i->sysmem) return 1;
+     const uint32_t t = i->mtl_type, mips = i->mips ? i->mips : 1, nl = t == 7 ? 1 : (i->layers ? i->layers : 1);
+@@ -6759,6 +6881,116 @@ int nvmtl_vk_surface_host_import(void *base, size_t alloc, nvk_buffer *out)
+     }
+     return nvmtl_vk_buffer_import_host(base, len, out);
+ }
++/* local: 96-slot IOSurface host-import cache keyed by (IOSurfaceID, allocSize) (ArrowWhatever 0026).
++   WindowServer wraps the same IOSurfaces in new MTLTextures every frame with new IOSurfaceRef pointers;
++   without this cache, every frame creates fresh i915 GEM_USERPTR objects and re-pins 5000-13000 pages
++   (10-35 ms/frame) inside execbuffer under the command-buffer class lock. */
++#include <IOSurface/IOSurfaceRef.h>
++#define NVMTL_HC_SLOTS 96
++#define NVMTL_HC_IDLE_NS 2000000000ull
++#define NVMTL_HC_IDLE_BYTES (768ull << 20)
++#define NVMTL_HC_GONE 8
++typedef struct { IOSurfaceRef surf; uint32_t id; void *base; size_t alloc; nvk_buffer b; int refs; uint64_t idle; } nvmtl_hc_ent;
++static nvmtl_hc_ent g_hc[NVMTL_HC_SLOTS];
++static pthread_mutex_t g_hc_lock = PTHREAD_MUTEX_INITIALIZER;
++static _Atomic uint64_t g_hc_hits, g_hc_misses, g_hc_evicted, g_hc_full;
++static int nvmtl_hc_on(void)
++{
++    static int on = -1;
++    if (on < 0) {
++        const char *e = getenv("XEMTL_NO_SURFACE_CACHE");
++        on = !(e && e[0] == '1') && access("/Library/GPUBundles/.xemtl-no-surface-cache", F_OK) != 0;
++        nvlog("vk: surface host imports %s (96-slot IOSurfaceID cache)", on ? "shared per IOSurface" : "made per texture");
++    }
++    return on;
++}
++static unsigned nvmtl_hc_sweep(uint64_t now, nvmtl_hc_ent *gone)
++{
++    unsigned n = 0; uint64_t idle_bytes = 0;
++    for (unsigned i = 0; i < NVMTL_HC_SLOTS && n < NVMTL_HC_GONE; i++) {
++        nvmtl_hc_ent *e = &g_hc[i];
++        if (!e->surf || e->refs) continue;
++        if (now - e->idle > NVMTL_HC_IDLE_NS) { gone[n++] = *e; memset(e, 0, sizeof *e); }
++        else idle_bytes += e->alloc;
++    }
++    while (idle_bytes > NVMTL_HC_IDLE_BYTES && n < NVMTL_HC_GONE) {
++        nvmtl_hc_ent *old = NULL;
++        for (unsigned i = 0; i < NVMTL_HC_SLOTS; i++)
++            if (g_hc[i].surf && !g_hc[i].refs && (!old || g_hc[i].idle < old->idle)) old = &g_hc[i];
++        if (!old) break;
++        idle_bytes -= old->alloc; gone[n++] = *old; memset(old, 0, sizeof *old);
++    }
++    return n;
++}
++static void nvmtl_hc_free(nvmtl_hc_ent *gone, unsigned n)
++{
++    for (unsigned i = 0; i < n; i++) { nvmtl_vk_buffer_destroy(&gone[i].b); CFRelease(gone[i].surf); }
++    if (n) atomic_fetch_add(&g_hc_evicted, n);
++}
++int nvmtl_vk_surface_host_get(void *iosurf, nvk_buffer *out)
++{
++    memset(out, 0, sizeof *out);
++    IOSurfaceRef surf = (IOSurfaceRef)iosurf;
++    if (!surf) return -1;
++    void *base = IOSurfaceGetBaseAddress(surf);
++    const size_t alloc = IOSurfaceGetAllocSize(surf);
++    const uint32_t id = IOSurfaceGetID(surf);
++    if (!nvmtl_hc_on()) return nvmtl_vk_surface_host_import(base, alloc, out);
++    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++    nvmtl_hc_ent gone[NVMTL_HC_GONE]; unsigned ng;
++    pthread_mutex_lock(&g_hc_lock);
++    for (unsigned i = 0; i < NVMTL_HC_SLOTS; i++) {
++        nvmtl_hc_ent *e = &g_hc[i];
++        if (e->surf && e->id == id && e->alloc == alloc) {
++            e->refs++; *out = e->b;
++            pthread_mutex_unlock(&g_hc_lock);
++            atomic_fetch_add(&g_hc_hits, 1);
++            return 0;
++        }
++    }
++    ng = nvmtl_hc_sweep(now, gone);
++    pthread_mutex_unlock(&g_hc_lock);
++    nvmtl_hc_free(gone, ng);
++    nvk_buffer b;
++    if (nvmtl_vk_surface_host_import(base, alloc, &b)) return -1;
++    atomic_fetch_add(&g_hc_misses, 1);
++    nvk_buffer dup; memset(&dup, 0, sizeof dup);
++    pthread_mutex_lock(&g_hc_lock);
++    nvmtl_hc_ent *slot = NULL;
++    for (unsigned i = 0; i < NVMTL_HC_SLOTS; i++) {
++        nvmtl_hc_ent *e = &g_hc[i];
++        if (e->surf && e->id == id && e->alloc == alloc) { e->refs++; *out = e->b; dup = b; slot = e; break; }
++        if (!e->surf && !slot) slot = e;
++    }
++    if (slot && !dup.mem) {
++        slot->surf = (IOSurfaceRef)CFRetain(surf); slot->id = id; slot->base = base; slot->alloc = alloc; slot->b = b; slot->refs = 1;
++        slot->idle = 0; *out = b;
++    } else if (!slot) {
++        *out = b; atomic_fetch_add(&g_hc_full, 1);
++    }
++    pthread_mutex_unlock(&g_hc_lock);
++    if (dup.mem) nvmtl_vk_buffer_destroy(&dup);
++    return 0;
++}
++int nvmtl_vk_surface_host_put(nvk_buffer *b)
++{
++    if (!b || !b->mem) return 0;
++    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++    nvmtl_hc_ent gone[NVMTL_HC_GONE]; unsigned ng; int mine = 0;
++    pthread_mutex_lock(&g_hc_lock);
++    for (unsigned i = 0; i < NVMTL_HC_SLOTS; i++) {
++        nvmtl_hc_ent *e = &g_hc[i];
++        if (e->surf && e->b.mem == b->mem) {
++            if (e->refs > 0 && --e->refs == 0) e->idle = now;
++            mine = 1; break;
++        }
++    }
++    ng = nvmtl_hc_sweep(now, gone);
++    pthread_mutex_unlock(&g_hc_lock);
++    nvmtl_hc_free(gone, ng);
++    if (mine) memset(b, 0, sizeof *b);
++    return mine;
++}
+ // to_image: buffer -> image (surface-in), else image -> buffer (surface-out); off/row_bytes locate the plane in hb
+ int nvmtl_vk_image_xfer_host(nvk_queue *q, nvk_image *img, nvk_buffer *hb, size_t off, size_t row_bytes, int to_image)
+ {
+diff --git a/plugin/nvmtl_vk.h b/plugin/nvmtl_vk.h
+index 4ea33f5..a40a998 100644
+--- a/plugin/nvmtl_vk.h
++++ b/plugin/nvmtl_vk.h
+@@ -10,7 +10,7 @@
+ const char *nvmtl_image_ident(const void *addr, char *out, size_t n);
+ typedef struct { void *buf; void *mem; void *map; size_t size; size_t alloc; int placed; void *pool; size_t poff; int imported; int bar1; size_t moff; int sparse, sysmem; int mtype1; /* memory type + 1 when known (imported) */ } nvk_buffer;
+ #include "nvmtl_sample_positions.h"
+-typedef struct { void *img; void *mem; void *view; uint32_t w, h; size_t alloc; uint32_t layout; uint32_t mips; uint32_t fmt, bpp; uint32_t storage, mtl_type, layers; int placed; uint32_t bw, bh; uint32_t samples; uint32_t sysmem; uint32_t vkflags, usage;  uint32_t vfl;  uint64_t up_token; } nvk_image;
++typedef struct { void *img; void *mem; void *view; uint32_t w, h; size_t alloc; uint32_t layout; uint32_t mips; uint32_t fmt, bpp; uint32_t storage, mtl_type, layers; int placed; uint32_t bw, bh; uint32_t samples; uint32_t sysmem; uint32_t vkflags, usage;  uint32_t vfl;  uint64_t up_token; void *arena; uint64_t aoff; } nvk_image;
+ #define NVMTL_NVAR 16
+ #define NVMTL_NVAR_MAX 4096
+ #define NVMTL_NCOL 8
+@@ -222,6 +222,8 @@ extern void (*nvmtl_pre_submit_hook)(void);
+ int  nvmtl_vk_image_read(nvk_queue *q, nvk_image *img, void *dst, size_t row_bytes);
+ int  nvmtl_vk_surface_host_on(void);
+ int  nvmtl_vk_surface_host_import(void *base, size_t alloc, nvk_buffer *out);
++int  nvmtl_vk_surface_host_get(void *iosurf, nvk_buffer *out);
++int  nvmtl_vk_surface_host_put(nvk_buffer *b);
+ int  nvmtl_vk_image_xfer_host(nvk_queue *q, nvk_image *img, nvk_buffer *hb, size_t off, size_t row_bytes, int to_image);
+ int  nvmtl_vk_image_write(nvk_queue *q, nvk_image *img, const void *src, size_t row_bytes);
+ int  nvmtl_vk_image_write_host(nvk_queue *q, nvk_image *img, void *base, size_t row_bytes, size_t bytes);
+-- 
+2.50.1 (Apple Git-155)
+

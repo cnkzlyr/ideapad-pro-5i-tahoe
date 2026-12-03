@@ -162,4 +162,28 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
   * [`scripts/xegfx-performans-kur.sh`](../scripts/xegfx-performans-kur.sh): `NVMTLDriver` `-O1` yerine **`-O2`** ile derlenir.
   * [`scripts/xegfx-profil.sh`](../scripts/xegfx-profil.sh): Kullanıcı geri bildirimi (*"fare neredeyse atlaya atlaya gidiyor"*) üzerine sürükleme/fare hareketi sırasında canlı `CUR_CTL_A (0x70080) @ CUR_POS_A (0x70088)` donanım imleci kaydı eklendi.
     * **Neden şu an fare atlıyor?** (1) Laptopta henüz `0014` kurulu değil — hâlâ `ws_main_thread`'i 40+ ms kilitleyen (21 FPS / %99 CPU) `0013` v1 çalışıyor; `ws_main_thread` kilitlenince fare olayları da saniyede sadece ~21 kez işleniyor. (2) Ek olarak `0014` kurulumu sonrası `-vi2c-force-polling` touchpad polling akıcılığı (harici fare vs touchpad) ve canlı `CUR_CTL_A` durumu doğrulanacak.
-* **Durum:** Kullanıcı laptopun başına döndüğünde Yama `0014` kurulumu + yeniden başlatma + `xegfx-profil.sh` ölçümü (ve gerekirse video incelemesi) yapılacak.
+* **Durum:** Yama `0014` kuruldu (`22:51`) ve canlı ölçümler (`tam-teshis-20261202-225638.txt`, `profil-cpu-20261202-225624.txt`) + masaüstündeki 120 FPS video (`IMG_2485.MOV`) incelendi.
+
+### Deneme #7 — 2026-12-02 (120 FPS Video + Kontrollü Benchmark + GERÇEK Kök Nedenlerin Keşfi & Faz 3: Yama `0015` + Mesa ANV `0033`)
+* **120 FPS Video (`IMG_2485.MOV`) & Canlı Ölçüm Analizi (`22:56`):**
+  * 120 FPS (1399 kare) kamera kaydının kare-kare analizinde donanım imlecinin (`CUR_CTL_A = 0x22 @ 0xFFFE0000`) yırtılmasız ve akıcı ilerlediği, ancak sürüklenen Terminal penceresinin her **4–7 karede bir** (33–58 ms aralıkla, ~18–25 FPS) atlayarak arkasından sıçradığı doğrulandı.
+  * Kontrollü otomasyon testi (`smallopaque` 300×200 vs `bigopaque` 1000×700 vs `bigblur` 1000×700):
+    * `smallopaque`: **61.3 FPS**, `mark_us = 4.5–21.6 ms`, `WS_CPU = %80–105`
+    * `bigopaque` (opak tek renk!): **38.3 FPS**, `mark_us = 10.8–46.5 ms`, `dt_us = 241 ms` (çeyrek saniye donma!), `WS_CPU = %80–100`
+    * `bigblur` (Liquid Glass HUD): **45.9 FPS**, `mark_us = 12.9–32.0 ms`, `WS_CPU = %80–96`
+    * Gerçek Terminal sürükleme (`tam-teshis-20261202-225638.txt`): **18.4 FPS**, `WS_CPU = %105–223`, `mark_us = 13.4–27.7 ms`, `GPU MHz = 0 0 0 0 2350 0 0 0 0` (GPU çekirdek kilidi beklerken RC6 uykusuna düşüyordu!).
+* **Keşfedilen 4 Asıl Kök Neden (18–45 FPS → 100–120 FPS):**
+  1. **KRİTİK (10–35 ms/kare!): Eksik IOSurface Host-Import Önbelleği (`nvmtl_vk_surface_host_get`/`put`):** `WTLIntelGfx-perf` içinde her pencere ve tarama yüzeyi için `WindowServer` her karede yeni `MTLTexture` + yeni `IOSurfaceRef` açıp kapattığından, her karede yeni `i915 GEM_USERPTR` nesneleri üretilip `XeGfx.kext` içinde **5.000–13.000 fiziksel sayfa** yeniden pinleniyor (~2 µs/sayfa = 10–26 ms!) ve PPGTT'ye bağlanıyordu (`debug.xegfx_mem misses = 1.551.044`) — üstelik tümü `@synchronized([NVMTLCommandBuffer class])` kilidi altında! Bu yüzden `2000×1400` opak tek renk pencere bile 33–46 ms sürdü.
+  2. **KRİTİK (2–5 ms/kare!): Zayıf `_optShadow` Önbelleği + `IOSurfaceRef` İşaretçi Eşleştirme Hatası:** `optCache` zayıf tablo (`strongToWeak`) olduğu ve `opt->_surf == surf` adres karşılaştırması yaptığı için `WindowServer` aynı `IOSurfaceID`'yi yeni `IOSurfaceRef` ile açtığında 21 MB Tile4+CCS `VkImage` her karede yıkılıp yeniden ayrılıyor ve 20.7 MB yeniden yükleniyordu.
+  3. **BÜYÜK: Eksik 64 MiB Image Arena (Her `execbuffer`'da ~300 BO!):** `ANV` her `VkDeviceMemory` BO'sunu her `execbuffer`'a eklediği için küçük/orta dokuların her birinin ayrı `vkAllocateMemory` olması çekirdek `execbuffer` doğrulamasını ve `gem_create`/`mmap` ioctl sayısını katlıyordu.
+  4. **BÜYÜK (%-32.9 GPU döngüsü): Mesa ANV `0033` Eksikliği:** Kurulu `libvulkan_intel.dylib` (`Mesa 26.3.0-devel bffd91947e`) üzerinde ArrowWhatever `0033` (adres tablosu arkası `UBO_POINTER` + salt okunur `SSBO` push sabitleri; `WindowServer` parça gölgelendiricilerinde `1224 → 167` SEND, `-32.9%` GPU döngüsü) yoktu.
+* **Yapılan (Faz 3 — Yama `0015` + Mesa ANV `0033`):**
+  * [`gpu/patches/wtlintelgfx/0015-local-surface-host-cache-opt-shadow-pool-and-image-arena.patch`](../gpu/patches/wtlintelgfx/0015-local-surface-host-cache-opt-shadow-pool-and-image-arena.patch) (`NVMTLDriver`):
+    1. **96 yuvalı `(IOSurfaceID, allocSize)` host-import önbelleği (`nvmtl_vk_surface_host_get`/`put`)** — 2 sn boşta kalma TTL + 768 MiB sınır (`XEMTL_NO_SURFACE_CACHE=1` / `.xemtl-no-surface-cache` kapatma anahtarı).
+    2. **64 yuvalı 2 sn güçlü tutulan WindowServer yüzey & `_optShadow` havuzu (`g_ws_surf_keep`)** + `IOSurfaceGetID` bazlı `optCache` eşleştirmesi + `MTLTextureUsageUnknown (0)` desteği.
+    3. **64 MiB Image Arena (`nvmtl_arena_*`, ≤ 8 MiB görüntüler)** (`XEMTL_NO_ARENA=1` / `.xemtl-no-arena` kapatma anahtarı).
+    4. `nvmtl.execution` gönderim/tamamlama kuyruğu `QOS_CLASS_USER_INTERACTIVE` önceliğine yükseltildi.
+  * [`gpu/patches/mesa/0033-mesa-anv-xemtl-residency-pointer-push.patch`](../gpu/patches/mesa/0033-mesa-anv-xemtl-residency-pointer-push.patch) (`libvulkan_intel.dylib` — Mesa `bffd91947e`):
+    * Temizce uygulanıp `ninja` ile sıfır hatayla derlendi, `install_name_tool` + ad-hoc `codesign` ile `/Users/mac/src/XeGfx-build-perf/mesa/libvulkan_intel.dylib` olarak hazırlandı (`XEMTL_PTR_PUSH_*` ve `XEMTL_SSBO_PUSH` doğrulandı).
+  * [`scripts/xegfx-performans-kur.sh`](../scripts/xegfx-performans-kur.sh): Reboot gerektirmeyen **`hizli-kur`** (yalnızca `NVMTLDriver` + `libvulkan_intel.dylib` yedekle/kur + `WindowServer` yeniden başlat) ve **`hizli-geri`** komutları eklendi.
+* **Durum:** İki yeni ikili de sıfır hatayla derlendi ve doğrulandı; `sudo bash scripts/xegfx-performans-kur.sh hizli-kur` ile canlı kurulum ve 120 Hz doğrulaması bekleniyor.

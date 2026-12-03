@@ -39,6 +39,7 @@ EXT="/Library/Extensions"
 D="/Library/XeGfx"
 GB="/Library/GPUBundles/NVMTLDriver.bundle"
 PL="$GB/Contents/MacOS/NVMTLDriver"
+VK="/Library/GPUBundles/nvmtl/libvulkan_intel.dylib"
 KC="/Library/KernelCollections/AuxiliaryKernelExtensions.kc"
 KB="/System/Library/KernelCollections/BootKernelExtensions.kc"
 KS="/System/Library/KernelCollections/SystemKernelExtensions.kc"
@@ -70,9 +71,61 @@ case "${1:-kur}" in
       cp -p "$BK/NVMTLDriver" "$PL"
       codesign -s - -f "$GB" >/dev/null 2>&1 || true
     fi
-    cp -p "$BK/AuxiliaryKernelExtensions.kc" "$KC"
+    if [ -f "$BK/libvulkan_intel.dylib" ]; then
+      cp -p "$BK/libvulkan_intel.dylib" "$VK"
+    fi
+    if [ -f "$BK/AuxiliaryKernelExtensions.kc" ]; then
+      cp -p "$BK/AuxiliaryKernelExtensions.kc" "$KC"
+    fi
     rm -f "$D/akici" "$D/hz120"
-    echo "✓ Tüm sürücüler, plugin ve AuxKC geri yüklendi. Şimdi yeniden başlatın."
+    echo "✓ Tüm sürücüler, plugin, Vulkan ANV ve AuxKC geri yüklendi. Şimdi yeniden başlatın."
+    exit 0
+    ;;
+
+  hizli-kur)
+    NEWPL="$U/src/XeGfx-build-perf/plugin/NVMTLDriver"
+    NEWVK="$U/src/XeGfx-build-perf/mesa/libvulkan_intel.dylib"
+    [ -f "$NEWPL" ] || { echo "HATA: $NEWPL bulunamadı."; exit 1; }
+    grep -a -q "96-slot IOSurfaceID cache" "$NEWPL" || { echo "HATA: NVMTLDriver içinde Yama 0015 (IOSurface host-import cache) yok!"; exit 1; }
+    grep -a -q "arena: image memory" "$NEWPL" || { echo "HATA: NVMTLDriver içinde Yama 0015 (64 MiB image arena) yok!"; exit 1; }
+    BK="$D/userland-backup-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$BK"
+    cp -p "$PL" "$BK/NVMTLDriver"
+    [ -f "$VK" ] && cp -p "$VK" "$BK/libvulkan_intel.dylib"
+    echo "✓ Kullanıcı alanı yedeği alındı: $BK"
+    cp "$NEWPL" "$PL.new"
+    chown root:wheel "$PL.new"
+    chmod 755 "$PL.new"
+    mv -f "$PL.new" "$PL"
+    xattr -cr "$GB" 2>/dev/null || true
+    codesign -s - -f "$GB" >/dev/null 2>&1 || true
+    echo "✓ NVMTLDriver (Yama 0015: 96-yuva IOSurface cache + opt-shadow pool + 64 MiB image arena) kuruldu."
+    if [ -f "$NEWVK" ] && grep -a -q "XEMTL_PTR_PUSH" "$NEWVK"; then
+      cp "$NEWVK" "$VK.new"
+      chown root:wheel "$VK.new"
+      chmod 755 "$VK.new"
+      mv -f "$VK.new" "$VK"
+      echo "✓ Mesa ANV libvulkan_intel.dylib (Yama 0033: UBO pointer-push + SSBO-push) kuruldu."
+    fi
+    chown "$USER_NAME" "$LOG" 2>/dev/null || true
+    echo "→ WindowServer yeniden başlatılıyor (oturum giriş ekranına dönecektir; geri almak için: sudo bash $0 hizli-geri)..."
+    killall -9 WindowServer 2>/dev/null || true
+    exit 0
+    ;;
+
+  hizli-geri)
+    BK=$(ls -dt "$D"/userland-backup-* "$D"/perf-backup-* 2>/dev/null | head -1 || true)
+    [ -n "$BK" ] || { echo "HATA: Kullanıcı alanı yedeği bulunamadı."; exit 1; }
+    echo "Yedekten geri yükleniyor: $BK"
+    if [ -f "$BK/NVMTLDriver" ]; then
+      cp -p "$BK/NVMTLDriver" "$PL"
+      codesign -s - -f "$GB" >/dev/null 2>&1 || true
+    fi
+    if [ -f "$BK/libvulkan_intel.dylib" ]; then
+      cp -p "$BK/libvulkan_intel.dylib" "$VK"
+    fi
+    echo "✓ NVMTLDriver + libvulkan_intel.dylib geri yüklendi. WindowServer yeniden başlatılıyor..."
+    killall -9 WindowServer 2>/dev/null || true
     exit 0
     ;;
 
@@ -270,7 +323,9 @@ grep -a -q "xegfx_agdc_k5_bgra"                 "$NEWAGDC/Contents/MacOS/XeGfxAG
 grep -a -q "NVRMTiming ("                       "$NEWFB"                            || { echo "HATA: XeGfxIntelFB içinde PipeA NVRMTiming yok!"; exit 1; }
 grep -a -q "VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR"  "$NEWPL"                            || { echo "HATA: NVMTLDriver içinde HIGH priority yok!"; exit 1; }
 grep -a -q "Tile4+CCS opt-shadow"               "$NEWPL"                            || { echo "HATA: NVMTLDriver içinde Tile4+CCS opt-shadow yok!"; exit 1; }
-echo "✓ Tüm yeni ikililer (Faz 1 + Faz 2 Tile4+CCS opt-shadow & selector 13) doğrulandı."
+grep -a -q "96-slot IOSurfaceID cache"          "$NEWPL"                            || { echo "HATA: NVMTLDriver içinde Yama 0015 host-import cache yok!"; exit 1; }
+grep -a -q "arena: image memory"                "$NEWPL"                            || { echo "HATA: NVMTLDriver içinde Yama 0015 image arena yok!"; exit 1; }
+echo "✓ Tüm yeni ikililer (Faz 1 + Faz 2 + Faz 3 host-import cache & image arena) doğrulandı."
 
 echo "=== [3/4] Yedek alınıyor ve AuxKC güvenli biçimde yeniden derleniyor ==="
 BK="$D/perf-backup-$(date +%Y%m%d-%H%M%S)"
@@ -280,6 +335,7 @@ for k in XeGfx XeGfxAccel XeGfxAGDC XeGfxIntelFB; do
   [ -d "$EXT/$k.kext" ] && ditto "$EXT/$k.kext" "$BK/$k.kext"
 done
 cp -p "$PL" "$BK/NVMTLDriver"
+[ -f "$VK" ] && cp -p "$VK" "$BK/libvulkan_intel.dylib"
 echo "✓ Yedek kaydedildi: $BK"
 
 OLD_KEXTS=$(kmutil inspect -a x86_64 -A "$KC" 2>/dev/null | awk -F'\t' '$1 ~ /^[a-z]+\.[A-Za-z0-9.-]+$/ && $1 !~ /^com\.apple\./ {print $1}')
@@ -350,6 +406,14 @@ mv -f "$PL.new" "$PL"
 xattr -cr "$GB" 2>/dev/null || true
 codesign -s - -f "$GB" >/dev/null 2>&1 || true
 codesign -v "$GB" || echo "UYARI: NVMTLDriver.bundle imzası doğrulanamadı"
+NEWVK="$OUTROOT/mesa/libvulkan_intel.dylib"
+if [ -f "$NEWVK" ] && grep -a -q "XEMTL_PTR_PUSH" "$NEWVK"; then
+  cp "$NEWVK" "$VK.new"
+  chown root:wheel "$VK.new"
+  chmod 755 "$VK.new"
+  mv -f "$VK.new" "$VK"
+  echo "✓ Mesa ANV libvulkan_intel.dylib (Yama 0033 pointer-push) kuruldu."
+fi
 
 if [ -f "$D/xegfx-autostart.sh" ] || [ -f /Library/LaunchDaemons/org.local.xegfx-autostart.plist ]; then
   cp "$HERE/xegfx-autostart.sh" "$D/xegfx-autostart.sh"
