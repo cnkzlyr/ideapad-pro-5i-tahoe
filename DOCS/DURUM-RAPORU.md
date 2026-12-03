@@ -226,4 +226,17 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
      * `nvmtl_vk.c:3398` `live` → `(live || was)` düzeltilerek `VkCopyDescriptorSet` aktif edildi.
      * `nvmtl_snapshot_set_md` 193 adımlık lineer döngüsü `__builtin_ctzll` bit taramasına geçirildi.
   4. **Genişletilmiş Canlı Röntgen (`NVMTL-STAT`):** `ahead=ok/hold`, `opt=N(pct%,skip=M)`, `drec=hits/allocs` alanları eklendi.
-* **Durum:** `0001..0017` yama zinciri sıfır hatayla doğrulandı, `NVMTLDriver` (`RELEASE=1`, `-O2`, sha `edb5061ee181`) derlendi. **Reboot gerekmeden** tek komutla (`sudo bash /Users/mac/tahoe-perf/scripts/xegfx-performans-kur.sh hizli-kur`) kurulup canlı test edilebilir. Eğer tam ekran blur/sürüklemede `dirty-rect` hâlâ 8.33 ms bütçesini aşarsa bir sonraki adım ArrowWhatever `0028/0029/0031` (Direct Tile4+CCS `BO_SCANOUT` — `0 ms` resolve) olacaktır.
+* **Durum:** `0017` kuruldu ve canlı doğrulandı!
+
+### Deneme #9 — 2026-12-03 (Yama `0017` Canlı Doğrulama + `[?]` Simge Kök Nedeni + YouTube Kernel Panic + Fare/Touchpad İspatı)
+* **Yama `0017` Canlı Röntgen (`NVMTL-STAT`) & Donanım Doğrulaması:**
+  * `ahead=114/0` (**%100 SubmitAhead**, `0` kilitlenme!), `drec=135648/480` (**%99.65 descriptor geri dönüşümü**), `avg_sub=422 µs`, `avg_wait=1.7–2.7 ms`, `anv_AllocateDescriptorSets` **23 → 0**, `_platform_bzero` **40 → 10**, `anv_descriptor_set_write_image_view` **46 → 8**.
+  * Donanım doğrulaması: Gerçek panel `PIPE_FRMCOUNT_A = 120.30 Hz`, `CVDisplayLink = 120.0 Hz (p50=8.31 ms)`, donanım imleci `CUR_CTL_A = 0x22 @ 0xFFFE0000` ve yazılım `CGEvent(mouseMoved)` ile **`CUR_POS_A = 130.0 Hz (p50=6.99 ms)`**! Kullanıcı da yazılım hareketinin **atlamadan akıcı** gittiğini gözle doğruladı.
+* **Sistem Ayarları `[?]` Simgeler & Yavaş Uygulamalar Menüsü Kök Nedeni (ÇÖZÜLDÜ):**
+  * `/Library/GPUBundles/nvmtl-allow.txt` içinde yalnızca 6 süreç vardı; macOS 26 Tahoe'nun Liquid Glass simgelerini Metal ile çizen **`iconservicesagent`** izinli olmadığı için sürekli `IconRendering.TextureIOError Code=6` verip **%184.4 CPU** yakıyor ve tüm Sistem Ayarları simgelerini `[?]` bırakıyordu.
+  * `!iconservicesagent` ve `!Spotlight` eklenince `TextureIOError Code=6` tamamen kayboldu ve `iconservicesagent` CPU **%184.4 → %0.0**'a düştü.
+* **YouTube Kernel Panic Kök Nedeni (`Kernel-2026-12-03-004613.panic` — ÇÖZÜLDÜ):**
+  * Deneme sırasında `nvmtl-allow.txt` geçici olarak `!*` yapıldığında Safari/WebKit.GPU/VTDecoder/arka plan süreçleri aynı anda `XeGfx.kext` içine `i915_gem_execbuffer2_ioctl → _shmem_sg_alloc_table` yükü bindirince `XeGfx 0.0.48` çekirdek yarışına (`vm.permanent` page fault) girip dondu/panic attı.
+  * **Kalıcı Çözüm:** `/Library/GPUBundles/nvmtl-allow.txt` güvenli açık listeye sabitlendi (`!WindowServer`, `!Terminal`, `!Finder`, `!Dock`, `!System Settings`, `!iconservicesagent`, `!Spotlight` — `Safari`/`WebKit.GPU`/`!*` KAPALI!). YouTube artık `XeGfx` çökmeden çalışır.
+* **Sıradaki Adım (Fiziksel Touchpad & Fare Atlama Ölçümü):**
+  * Ekran (120.3 Hz) ve donanım imleci (`CUR_POS_A` 130 Hz) yazılım hareketinde atlamadığı halde fiziksel touchpad (`SYNA2BA6`, `-vi2c-force-polling`) ve harici farede atlama görülmesinin kesin hızını ölçmek için `/tmp/hid_hz` aracı hazırlandı (fiziksel olay Hz ve `ms` aralık dağılımı ölçülecek).
