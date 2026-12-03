@@ -97,6 +97,21 @@ Daha kapsamlı yol (i915'in eDP'yi tamamen devralması, 240 Hz, parlaklık):
 [Mountainatic/ArrowWhatever](https://github.com/Mountainatic/ArrowWhatever) yamaları 0010–0037 (ARL-HX, XeGfx 0.0.44 tabanlı;
 taşınmadı).
 
+## Kare hızı araştırması (sonuç: çözülmedi)
+
+Ölçümler (pencere sürüklenirken, `xegfx-gpu-teshis.sh`):
+
+| Mod | Kare/sn |
+|---|---|
+| Eski mod, 60 Hz | 28–30 |
+| Yeni mod (yama 0007), 60 Hz | 29–35 |
+| Yeni mod, 120 Hz | 30–36 |
+
+Yama 0007 WindowServer'ın GPU beklemesini kaldırıyor ve çalışıyor (hata 0), ama kare hızı değişmiyor. GPU çoğu ölçümde uykuda,
+uyanınca 800 MHz'te (üst sınır 2350 MHz): darboğaz GPU ya da ekran değil, WindowServer'ın kendi CPU tarafı (boştayken %58 CPU).
+Sıradaki aday: ArrowWhatever 0024/0026/0036/0037 (Tile4, page-off, numaralı işaretler). Teşhis: `xegfx-gpu-teshis.sh`, `xegfx-ws-teshis.sh`.
+Yeni mod varsayılan **kapalıdır**; onaylanmadıkça açılmaz.
+
 ## Bilinen sınırlar
 
 - Ses: HDA denetleyicisi SOF/DSP modunda (class 0x040100); macOS'ta sürücüsü yok. USB/Bluetooth ses kullanın.
