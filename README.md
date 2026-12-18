@@ -190,3 +190,18 @@ Bu depodaki scriptler kişisel kullanım içindir. `gpu/binaries` altındaki iki
 WTLIntelGfx (BSD-2), Mesa (MIT), NVIDIA open-gpu-kernel-modules (MIT/GPL); zero-copy flip kodu
 [Mountainatic/ArrowWhatever](https://github.com/Mountainatic/ArrowWhatever)'dan türetildiği için **PolyForm Noncommercial 1.0.0**
 kapsamındadır: ticari kullanım yok. Ayrıntı: [`gpu/licenses/`](gpu/licenses). `EFI/OC/Kexts` içindeki kextler kendi projelerinin lisanslarına tabidir.
+
+
+---
+
+## 120 Hz / 60 Hz Akıcılık & Atlama Çözümü (Yeni)
+
+`PIPE_FRMCOUNT_A = 120.3 Hz` olduğu halde 60/120 Hz hissedilmemesi veya touchpad atlaması sorunlarının 4 kök nedeni (`-xe120hz` ↔ VRR beat/judder, `-vi2c-force-polling` HID sınırı, Liquid Glass blur yükü ve upstream `ArrowWhatever 0035–0037` `xgPipeColour` yamaları) ve ölçüm/düzeltme aracı eklendi:
+
+- Kılavuz: [`DOCS/120HZ-60HZ-COZUM.md`](DOCS/120HZ-60HZ-COZUM.md)
+- Ölçüm & Hızlı Düzeltme Betiği:
+  ```sh
+  sudo bash scripts/xegfx-120hz-akicilik-fix.sh olcum      # HID (touchpad/fare) Hz + XeGfx/Panel durumu
+  sudo bash scripts/xegfx-120hz-akicilik-fix.sh uygula     # Liquid Glass blur kapatma + XeGfx akicilik sysctl
+  sudo bash scripts/xegfx-120hz-akicilik-fix.sh 60hz-kilit # Judder'siz sabit 60 Hz kilidi
+  ```
