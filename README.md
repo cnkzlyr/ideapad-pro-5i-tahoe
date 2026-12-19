@@ -1,207 +1,230 @@
-# Lenovo IdeaPad Pro 5i (Core Ultra 9 285H) — macOS 26 Tahoe Rehberi
+# Lenovo IdeaPad Pro 5i (Core Ultra 9 285H) — macOS 26 Tahoe
 
-Bu depo, **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)** üzerinde **macOS 26 Tahoe** kurulumu sonrasında USB'siz açılış, varsayılan boot ayarı, performans optimizasyonu, donanım kontrolleri ve **Intel Arc (`8086:7D51`)** grafik hızlandırma (`WTLIntelGfx / XeGfx`) adımlarını içerir.
+[![macOS](https://img.shields.io/badge/macOS-26%20Tahoe%20(26.7.3)-0071e3?logo=apple&logoColor=white)](https://github.com/cnkzlyr/ideapad-pro-5i-tahoe)
+[![CPU](https://img.shields.io/badge/CPU-Intel%20Core%20Ultra%209%20285H%20(Arrow%20Lake--H)-0071c5?logo=intel&logoColor=white)](https://github.com/cnkzlyr/ideapad-pro-5i-tahoe)
+[![iGPU](https://img.shields.io/badge/iGPU-Intel%20Arc%20140T%20(8086%3A7D51)%20Metal%20%2B%20120Hz-00c7fd)](DOCS/GPU-HIZLANDIRMA.md)
+[![OpenCore](https://img.shields.io/badge/Bootloader-OpenCore-black)](EFI/OC)
 
-> [!NOTE]
-> Bu depoda artık **çalışan OpenCore EFI'si** (`EFI/OC`, Wi-Fi kexti dahil), **GPU sürücülerinin hazır derlenmiş halleri** ve
-> tüm yamalar var: kurulum sonrası her şey **internet olmadan** geri kurulabilir → [`DOCS/OFFLINE-KURULUM.md`](DOCS/OFFLINE-KURULUM.md).
-> Güvenlik için `config.plist` içindeki kişisel **SMBIOS seri numaraları silinmiştir** (`MLB`, `SystemSerialNumber`,
-> `SystemUUID`, `ROM` → `REDACTED`); kendi değerlerinizi girmeden iCloud/iMessage kullanmayın.
+Complete OpenCore EFI, post-install scripts, local patches, and **both Offline (prebuilt) and Online (from-source)** setup guides for running **macOS 26 Tahoe** with **Metal & Vulkan iGPU acceleration**, **120 Hz**, **SLPC 2350 MHz**, **Zero-Copy Flip**, **Wi-Fi 7 (BE200)**, **Bluetooth 5.4**, and **Native GPIO I2C Touchpad** on the **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)**.
 
----
+> 🇹🇷 **Türkçe detaylı dokümantasyon ve teknik günlükler:** [`DOCS/OFFLINE-KURULUM.md`](DOCS/OFFLINE-KURULUM.md) · [`DOCS/GPU-HIZLANDIRMA.md`](DOCS/GPU-HIZLANDIRMA.md) · [`DOCS/120HZ-60HZ-COZUM.md`](DOCS/120HZ-60HZ-COZUM.md) · [`DOCS/DURUM-RAPORU.md`](DOCS/DURUM-RAPORU.md) · [`DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md`](DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md)
 
-## Donanım Özeti (Doğrulanan PCI Kimlikleri)
-
-| Bileşen | Donanım / PCI ID | Durum |
-| :--- | :--- | :--- |
-| **İşlemci** | Intel Core Ultra 9 285H (Arrow Lake-H) | ✅ Çalışıyor (`SSDT-PLUG-ALT` + `APIC.aml` x2APIC + `ProvideCurrentCpuInfo`) |
-| **iGPU** | Intel Arc Graphics (`8086:7D51`, Xe-LPG+) | ✅ Metal hızlandırma (`WTLIntelGfx` 0.0.48 + yerel yamalar), açılışta otomatik → [`DOCS/GPU-HIZLANDIRMA.md`](DOCS/GPU-HIZLANDIRMA.md). 60 Hz; 120 Hz deneysel |
-| **Wi-Fi 7** | Intel BE200 (`8086:272B`) | ✅ Çalışıyor (`Ersiter/Eric-AirportItlwm` FIX31 + `itlwm_he=1`) |
-| **Bluetooth** | Intel BT 5.4 | 🟡 `IntelBluetoothFirmware` + `IntelBTPatcher` + `BlueToolFixup` yüklü |
-| **Ses** | Arrow Lake-H Audio (`8086:7728`) | ❌ Dahili ses yok: denetleyici SOF/DSP modunda (class `0x040100`), macOS sürücüsü yok. USB/Bluetooth ses çalışır |
-| **Batarya** | Lenovo EC | ✅ Çalışıyor (`SMCBatteryManager`) |
-| **Touchpad / Klavye** | I2C HID + PS/2 (`8086:7778-777B`, `7750-7751`) | 🔧 [`scripts/6-touchpad-duzelt.sh`](scripts/6-touchpad-duzelt.sh) (`ArrowLakeHI2C.kext` + `-vi2c-force-polling`) |
-| **NVMe SSD** | `1CC4:5414` | ✅ Çalışıyor (`SetApfsTrimTimeout=0`, `NVMeFix`) |
-| **Parlaklık** | OLED (Samsung ATNA40HQ01), DPCD AUX | ❌ Henüz yok |
-
-> 📖 **Tüm süreç, Claude'un USB EFI müdahaleleri (`APIC.aml`/`DSDT.aml`), `EXITBS:START` ve `Setup Assistant` siyah ekran çözümleri, `bcdedit` UEFI kaydı ve teknik referanslar için:** [`DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md`](DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md)
-
-### Depodaki Scriptler
-* [`scripts/0-hepsi-duzelt.sh`](scripts/0-hepsi-duzelt.sh) — Sessiz açılış (`-v` kapalı), `2880x1800` (`Max`) çözünürlük, S0ix uyku koruması ve UI animasyon hızlandırması
-* [`scripts/1-ssd-efi-kur.sh`](scripts/1-ssd-efi-kur.sh) — USB'deki OpenCore'u `EFI/Microsoft`'a dokunmadan SSD EFI'ye kurar (`LauncherOption=Full`)
-* [`scripts/2-donanim-kontrol.sh`](scripts/2-donanim-kontrol.sh) — Ses, Bluetooth, Wi-Fi, CPU, pil ve kext durumunu listeler
-* [`scripts/3-performans-ayarlari.sh`](scripts/3-performans-ayarlari.sh) — `pmset sleep 0` ve VESA arayüz hafifletmeleri
-* [`scripts/4-xegfx-hazirla.sh`](scripts/4-xegfx-hazirla.sh) — `WTLIntelGfx` ön kontrol ve kaynak klonlama
-* [`scripts/5-grafik-kur.sh`](scripts/5-grafik-kur.sh) — `8086:7D51` için durum kontrollü ve kaldığı yerden devam eden tam `WTLIntelGfx / XeGfx` Metal grafik kurucusu
-* [`scripts/6-touchpad-duzelt.sh`](scripts/6-touchpad-duzelt.sh) — Arrow Lake-H I2C kontrolcüleri (`8086:7778-777B`, `7750-7751`) için `ArrowLakeHI2C.kext` + `VoodooI2C` eşlemesi
-* [`scripts/7-durum-tamir-rapor.sh`](scripts/7-durum-tamir-rapor.sh) — Mevcut durumu analiz edip Masaüstü'ne `tahoe-rapor-once.txt` yazar, eksikleri otomatik kurar/tamirler ve reboot etmeden `tahoe-rapor-sonra.txt` üretir
-* [`scripts/coz-recovery.sh`](scripts/coz-recovery.sh) — Recovery Terminal üzerinden `Setup Assistant` siyah ekranını atlama scripti
-
-#### GPU hızlandırma (2026-12-02 eklenenler)
-* [`gpu/kur-offline.sh`](gpu/kur-offline.sh) — **İnternetsiz GPU kurulumu**: hazır kextler + Metal plugin + AuxKC + açılış servisi (`geri` ile geri alır)
-* [`scripts/xegfx-otomatik.sh`](scripts/xegfx-otomatik.sh) — Açılışta GPU'yu otomatik devreye alan LaunchDaemon'u kurar (`kaldir` ile kaldırır)
-* [`scripts/xegfx-autostart.sh`](scripts/xegfx-autostart.sh) — O servisin çalıştırdığı script (aşamalar, arming, flip, panik/döngü koruması)
-* [`scripts/xegfx-hepsi.sh`](scripts/xegfx-hepsi.sh) — Tek komutla elle devreye alma (`flip` ile zero-copy flip)
-* [`scripts/xegfx-performans-kur.sh`](scripts/xegfx-performans-kur.sh) — **60/120 Hz Akıcılık & Performans Paketi (Yamalar `0008`–`0011` + `IntelFB 0.10.1`)**: senkron bekleme düzeltmesi, 4-slot GGTT önbelleği, hibrit vblank latch, AGDC K5 BGRA/renk, Pipe A `2880×1800` `NVRMTiming`, donanım imleci, SLPC 2350 MHz boost ve `-xe120hz` (`test`, `120hz-ac`, `geri`)
-* [`scripts/xegfx-tam-teshis.sh`](scripts/xegfx-tam-teshis.sh) — Salt-okunur tam GPU/60-120 Hz/donanım imleci/AGDC/SLPC/GGTT cache teşhis raporu
-* [`scripts/xegfx-120hz.sh`](scripts/xegfx-120hz.sh) — 120 Hz (deneysel): sürücüyü kurar, 20 sn onaylı test, onaysız kendiliğinden 60 Hz'e döner
-* [`scripts/xegfx-akicilik.sh`](scripts/xegfx-akicilik.sh) — Kare/sn darboğazı (önceki yama 0007 testi)
-* [`scripts/5-xegfx-test.sh`](scripts/5-xegfx-test.sh), [`scripts/6-xegfx-arm.sh`](scripts/6-xegfx-arm.sh) — Aşama 1-7 testi ve WindowServer arming
-* [`scripts/6a-plugin-guncelle.sh`](scripts/6a-plugin-guncelle.sh), [`scripts/6b-zcflip-kur.sh`](scripts/6b-zcflip-kur.sh) — Metal plugin güncellemesi ve zero-copy flip sürücüsü kurulumu
-* Teşhis: [`xegfx-ab.sh`](scripts/xegfx-ab.sh), [`xegfx-ab2.sh`](scripts/xegfx-ab2.sh), [`xegfx-flip-teshis.sh`](scripts/xegfx-flip-teshis.sh), [`xegfx-hz-teshis.sh`](scripts/xegfx-hz-teshis.sh), [`xegfx-gpu-teshis.sh`](scripts/xegfx-gpu-teshis.sh), [`xegfx-ws-teshis.sh`](scripts/xegfx-ws-teshis.sh)
-
-### Depo yapısı
-| Klasör | İçerik |
-|---|---|
-| [`EFI/`](EFI) | Çalışan OpenCore EFI'si (`EFI/OC` + `EFI/Boot/BOOTx64.efi`). `config.plist` geçmişi git log'unda adım adım |
-| [`gpu/binaries/`](gpu/binaries) | Kurulu XeGfx / XeGfxAccel / XeGfxAGDC / XeGfxIntelFB kextleri + `GPUBundles.tar.xz` (Metal plugin, Mesa ANV) |
-| [`gpu/patches/`](gpu/patches) | WTLIntelGfx (`137618a` üzerine 11 yama: `0001`–`0011`) ve XeGfxIntelFB (`0.10.1`) yerel yamaları |
-| [`gpu/licenses/`](gpu/licenses) | Üçüncü parti lisanslar |
-| [`system/`](system) | `/usr/local/bin` yardımcıları ve LaunchDaemon |
-| [`scripts/`](scripts) | Kurulum, ayar ve teşhis scriptleri |
-| [`DOCS/`](DOCS) | Kılavuzlar: [**Canlı Durum Raporu**](DOCS/DURUM-RAPORU.md), [GPU](DOCS/GPU-HIZLANDIRMA.md), [internetsiz kurulum](DOCS/OFFLINE-KURULUM.md), [denetim raporu](DOCS/2026-12-02-denetim-raporu.md), [değişiklik geçmişi](DOCS/DEGISIKLIK-GECMISI.md), [günlük](DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md) |
+> [!IMPORTANT]
+> **SMBIOS Privacy Notice:** Personal SMBIOS fields (`MLB`, `SystemSerialNumber`, `SystemUUID`, `ROM`) in [`EFI/OC/config.plist`](EFI/OC/config.plist) are **redacted**. Generate your own `MacBookPro16,2` values with [GenSMBIOS](https://github.com/corpnewt/GenSMBIOS) before signing into Apple ID / iCloud / iMessage.
 
 ---
 
-## Hızlı Başlangıç (macOS Terminal'de Tek Komutla Çalıştır)
+## Hardware Compatibility Matrix
 
-### Tek Script ile Tam Kontrol + Eksikleri Otomatik Tamamlama + Log (Reboot Etmez)
-```sh
-curl -fsSLO https://raw.githubusercontent.com/cnkzlyr/ideapad-pro-5i-tahoe/main/scripts/7-durum-tamir-rapor.sh && chmod +x 7-durum-tamir-rapor.sh && bash 7-durum-tamir-rapor.sh
-```
-Bu script Masaüstü'ne **`tahoe-rapor-once.txt`** ve **`tahoe-rapor-sonra.txt`** dosyalarını oluşturur.
+Verified on **Lenovo IdeaPad Pro 5i** running **macOS 26.7.3 (`25G342`)**:
 
-### Manuel Kurulum / İndirme
-```sh
-mkdir -p ~/tahoe-setup && curl -sL https://github.com/cnkzlyr/ideapad-pro-5i-tahoe/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C ~/tahoe-setup && cd ~/tahoe-setup && chmod +x scripts/*.sh
-```
-
-### Tek Komutla Sessiz Açılış + Touchpad + GPU Tamamlama
-```sh
-mkdir -p ~/tahoe-setup && curl -sL https://github.com/cnkzlyr/ideapad-pro-5i-tahoe/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C ~/tahoe-setup && cd ~/tahoe-setup && chmod +x scripts/*.sh && bash scripts/0-hepsi-duzelt.sh && bash scripts/6-touchpad-duzelt.sh && bash scripts/5-grafik-kur.sh
-```
-Ardından yeniden başlatıp açılışta Metal GPU'yu devreye almak için:
-```sh
-sudo /usr/local/bin/xegfx-aktif-et.sh
-```
-
-### İnternetsiz (hazır derlenmiş) GPU kurulumu + açılışta otomatik
-```sh
-git clone https://github.com/cnkzlyr/ideapad-pro-5i-tahoe.git && cd ideapad-pro-5i-tahoe && sudo bash gpu/kur-offline.sh
-```
-Yeniden başlatın; giriş ekranında ~1 dk sonra ekran bir kez kararır (GPU devreye girer). Ayrıntı: [`DOCS/GPU-HIZLANDIRMA.md`](DOCS/GPU-HIZLANDIRMA.md).
+| Component | Hardware / PCI ID | Status | Details & Driver Stack |
+| :--- | :--- | :---: | :--- |
+| **CPU** | Intel Core Ultra 9 285H (16C / 16T, Arrow Lake-H) | ✅ | `SSDT-PLUG-ALT` + `APIC.aml` (x2APIC) + `ProvideCurrentCpuInfo` + `CpuTopologyRebuild` |
+| **iGPU** | Intel Arc 140T (`8086:7D51`, Xe-LPG+) | ✅ | Metal + Vulkan (`WTLIntelGfx` + Mesa ANV + Patches `0001`–`0018` & `0033`–`0034`), **2880×1800 @ 120 Hz**, **SLPC 2350 MHz**, **Zero-Copy GGTT Flip** (`99.92%` cache hit, `3–8 µs` flip, `0` drops/fails), 128×128 HW cursor |
+| **Wi-Fi 7** | Intel BE200 (`8086:272B`) | ✅ | `AirportItlwm-Tahoe-BE200.kext` (Eric-AirportItlwm FIX31) + `itlwm_he=1` |
+| **Bluetooth** | Intel Bluetooth 5.4 (`8087:0036`) | ✅ | `IntelBluetoothFirmware` + `IntelBTPatcher` + `BlueToolFixup` |
+| **Touchpad & Keyboard** | I2C HID (`8086:7778–777B`, `7750–7751`) + PS/2 | ✅ | Native `INTC105E` hardware GPIO interrupt (`VoodooGPIOMeteorLakeP`, ~112–117 Hz) + `ArrowLakeHI2C.kext` + `VoodooI2CHID` + `VoodooPS2Controller` |
+| **NVMe SSD** | Internal NVMe (`1CC4:5414`) | ✅ | `NVMeFix` + `SetApfsTrimTimeout=0` |
+| **Battery & Sensors** | Lenovo EC | ✅ | `VirtualSMC` + `SMCBatteryManager` + `SMCProcessor` + `YogaSMC` |
+| **OLED Brightness** | Samsung `ATNA40HQ01` (2.8K 120Hz OLED) | 🟡 | DPCD AUX backlight is not yet wired in kext; works smoothly via [MonitorControl](https://github.com/MonitorControl/MonitorControl) (`CGSetDisplayTransferByTable` OLED gamma dimming) |
+| **Internal Audio** | Arrow Lake-H SOF/DSP (`8086:7728`, class `0x040100`) | ❌ | SOF/DSP mode has no macOS driver. **USB-C / Bluetooth audio works natively** |
+| **Sleep (S0ix)** | Modern Standby only (no BIOS S3) | ❌ | Disabled (`pmset sleep 0`, `hibernatemode 0`) to prevent wake lockups; display sleep works |
+| **Thunderbolt / USB4** | Integrated USB4 | ❌ | Untested / unsupported; standard USB-A and USB-C data ports work (`USBToolBox`) |
 
 ---
 
-## Adım 1: USB'siz SSD'den Açılış + Varsayılan macOS Boot
+## Verified GPU Telemetry Snapshot
 
-USB belleğin bilgisayara takılıyken (`/Volumes/OPENCORE` bağlıyken) çalıştır:
-
-```sh
-bash scripts/1-ssd-efi-kur.sh
-```
-
-Bu script:
-1. Dahili NVMe SSD üzerindeki EFI bölümünü (`diskutil list internal physical`) bulur ve bağlar.
-2. Windows'un **`EFI/Microsoft`** klasörüne **hiç dokunmaz**.
-3. Orijinal `EFI/BOOT/BOOTx64.efi` dosyasını `BOOTx64.efi.winbak` olarak yedekler.
-4. Çalışan `EFI/OC` ve `BOOTx64.efi`'yi SSD EFI'ye kopyalar.
-5. SSD üzerindeki `config.plist` içinde gereksiz 256 KB debug loglarını ve `SysReport` dökümünü kapatır (`Target = 0`, `SysReport = false`), bekleme süresini `3` saniyeye çeker (`Timeout = 3`, `AllowSetDefault = true`).
-6. USB'deki EFI'ye **dokunmaz** — USB kurtarma anahtarı olarak sağlam kalır.
-
-### Varsayılan macOS Boot Nasıl Seçilir?
-1. USB'yi çıkar ve laptopu yeniden başlat.
-2. OpenCore menüsü doğrudan SSD'den açıldığında **`Macintosh HD`** üzerine gelip klavyeden **`Ctrl + Enter`** yap.
-3. Bundan sonra her açılışta **3 saniye içinde otomatik macOS** başlar.
-4. *(Eğer Lenovo BIOS otomatik Windows'u açarsa: `F2` ile BIOS → Boot Order içinden OpenCore/UEFI girdisini üste al.)*
-
-> [!WARNING]
-> **Windows & BitLocker Notu:** Windows'a girmek istediğinde OpenCore menüsü yerine laptop açılışında **`F12` → Windows Boot Manager** kullanman önerilir. OpenCore üzerinden Windows başlatıldığında BitLocker kurtarma anahtarı sorabilir.
-
-### İsteğe Bağlı: Sessiz Açılış (Verbose `-v` Yazılarını Kapatmak)
-Sistemin tamamen oturduğundan emin olduktan sonra SSD EFI üzerindeki `-v` yazısını kaldırıp doğrudan Apple logosuyla açmak istersen:
-```sh
-bash scripts/1-ssd-efi-kur.sh --quiet-boot
+```text
+Chipset Model: Intel Arrow Lake Xe-LPG+ (0x7d51, 24576 MB Dynamic, Metal Supported)
+Display:       2880 x 1800 (UI Looks like 1440 x 900 @ 120.00Hz)
+SLPC Clocks:   debug.xegfx_gt_min=2350  debug.xegfx_gt_act=2350
+Zero-Copy:     debug.nvaccel_iop_zcflip=1  cache=4952/4 (99.92%)  flip_us=3..8  drop=0  fail=0
+HID Input:     VoodooGPIOMeteorLakeP (INTC105E) ~112–117 Hz touchpad / ~169 Hz mouse
 ```
 
 ---
 
-## Adım 2: Performans ve Uyku Ayarları + Donanım Kontrolü
+## Installation Guide (Choose Your Path)
 
-### 2A. Donanımları Kontrol Et
-```sh
-bash scripts/2-donanim-kontrol.sh
-```
-Çıktıyı inceleyip (özellikle **Ses / Audio**, **Bluetooth**, **CPU** ve **Kext** durumunu) eksik kalan varsa düzenleyebiliriz.
-
-### 2B. Performans ve S0ix Uyku Düzeltmesi
-Lenovo IdeaPad Pro 5i BIOS'unda klasik S3 uyku modu yoktur (yalnızca Modern Standby S0ix vardır ve macOS bunu desteklemez; uyku denendiğinde cihaz kilitlenebilir). Ayrıca yazılım ekran (`UEFIGraphicsFB`) modunda şeffaflık kapalı kalmalıdır:
-
-```sh
-bash scripts/3-performans-ayarlari.sh
-```
-
-Bu script:
-- `sleep 0`, `hibernatemode 0`, `standby 0`, `autopoweroff 0` uygulayarak boştayken kilitlenmeleri önler.
-- `DisableSolarium`, `reduceTransparency` ve `reduceMotion` ayarlarını korur.
+### Prerequisites
+- macOS 26 Tahoe installed (or installer USB ready) on Lenovo IdeaPad Pro 5i (Core Ultra 9 285H).
+- **SIP** set to `0xA43` (`csr-active-config`) and required boot-args (`amfi=0x80 ipc_control_port_options=0 -igfxvesa -lilubetaall itlwm_he=1 -xe120hz`) — already preconfigured in [`EFI/OC/config.plist`](EFI/OC/config.plist).
+- Keep a **working OpenCore USB drive** as a recovery key before touching `/Library/Extensions` or AuxKC.
 
 ---
 
-## Adım 3: Intel Arc (`8086:7D51`) Grafik Hızlandırma (`WTLIntelGfx / XeGfx`)
+### Path A: Offline 1-Command Setup (Recommended — Prebuilt Binaries)
 
-### Gerçek Durum ve Uyarılar
-* Apple, Intel Core Ultra (Arrow Lake-H `8086:7D51`) dahili ekran kartı için resmi sürücü sağlamamaktadır.
-* **`watchthelight-labs/WTLIntelGfx` (`XeGfx`)** projesi, Linux `i915` / FreeBSD `drm-kmod` + Mesa `ANV` Vulkan + Metal çevirmen katmanıyla `8086:7D51` (macOS Tahoe 26.6 dahil) üzerinde Metal ve Vulkan hızlandırma çalıştırabilmektedir.
-* **Önemli:**
-  1. `WTLIntelGfx` geliştirici sürücüsüdür; tüm masaüstü deneyimi için gereken `XeGfxAccel.kext`, `XeGfxAGDC.kext`, `NVMTLDriver.bundle` ve `Mesa ANV` doğrudan bu Mac üzerinde derlenir (`XeGfx.kext` ve `XeGfxIntelFB.kext` hazır release olarak indirilebilir).
-  2. Hızlandırma için `boot-args` içine **`amfi=0x80 ipc_control_port_options=0`** eklenmesi ve SIP'in kapalı (`0xA43` — şu an sende zaten açık değil, `0xA43` ayarlı!) olması gerekir.
-  3. Kurulumda `/Library/Extensions` ve `AuxiliaryKernelExtensions.kc` (`kmutil`) güncellenir; bu yüzden **Adım 1 (USB'siz SSD boot + sağlam USB kurtarma diski)** bitmeden bu adıma geçilmemelidir.
+No Xcode, MacPorts, LLVM, Rust, or internet access required. Everything in [`gpu/binaries/`](gpu/binaries) is precompiled for macOS 26 Tahoe + `8086:7D51` with all local patches (`0001`–`0018`, Mesa `0033`–`0034`, `XeGfxIntelFB 0.10.1`, SLPC 2350 MHz, Zero-Copy Flip) and automatic rollback backups.
 
-### Ön Hazırlık Scripti
-Grafik derleme ortamını kontrol etmek ve kaynakları hazırlamak için:
+**1. Clone or download this repository** (or copy it from USB):
 ```sh
+git clone https://github.com/cnkzlyr/ideapad-pro-5i-tahoe.git
+cd ideapad-pro-5i-tahoe
+chmod +x scripts/*.sh gpu/kur-offline.sh
+```
+
+**2. Install SSD EFI, System Tweaks & Touchpad** *(skip `1-ssd-efi-kur.sh` if your SSD EFI is already set up)*:
+```sh
+bash scripts/1-ssd-efi-kur.sh          # Copies OpenCore to SSD EFI (preserves EFI/Microsoft)
+bash scripts/0-hepsi-duzelt.sh         # Quiet boot, 2880x1800, S0ix sleep guard, UI tuning
+bash scripts/6-touchpad-duzelt.sh      # Arrow Lake-H I2C touchpad mapping
+```
+
+**3. Install Prebuilt GPU Acceleration Stack (Offline):**
+```sh
+sudo bash gpu/kur-offline.sh
+```
+This installs:
+- `/Library/Extensions/{XeGfx,XeGfxAccel,XeGfxAGDC,XeGfxIntelFB}.kext`
+- `/Library/GPUBundles/` (`NVMTLDriver.bundle` + Mesa ANV `libvulkan_intel.dylib` + `libdrm` + safe `nvmtl-allow.txt`)
+- `/Library/LaunchDaemons/org.local.xegfx-autostart.plist` (automatic GPU activation on boot with panic/loop guard)
+- Rebuilds `AuxiliaryKernelExtensions.kc` with automatic verification and backup in `/Library/XeGfx/offline-backup-*`.
+
+**4. Reboot:**
+At the login screen, wait ~30–60 seconds; the screen blinks once as Metal + Zero-Copy Flip + 120 Hz activate automatically.
+
+---
+
+### Path B: Online From-Source Build (Developers & Custom Builds)
+
+If you want to compile every component locally (MacPorts LLVM 20, SPIRV-LLVM-Translator, Rust, libdrm, Mesa ANV, `NVMTLDriver`, and `XeGfx*` kexts) instead of using prebuilt binaries:
+
+```sh
+git clone https://github.com/cnkzlyr/ideapad-pro-5i-tahoe.git
+cd ideapad-pro-5i-tahoe
+chmod +x scripts/*.sh
+
+# 1. System settings & touchpad
+bash scripts/0-hepsi-duzelt.sh
+bash scripts/6-touchpad-duzelt.sh
+
+# 2. Check environment & compile full WTLIntelGfx + Mesa ANV stack (resumable)
 bash scripts/4-xegfx-hazirla.sh
+bash scripts/5-grafik-kur.sh
 ```
 
-### Tek Script ile Grafik Hızlandırma (Durum Kontrolü + Eksik Ne Varsa Kurulum)
-`İndirilenler` klasörüne indirip doğrudan çalıştırabileceğin otomatik script:
+After the base build completes, apply the local performance & stability patch series:
+- **WTLIntelGfx patches (`0001`–`0018`):** [`gpu/patches/wtlintelgfx/`](gpu/patches/wtlintelgfx)
+- **Mesa ANV patches (`0033`–`0034`):** [`gpu/patches/mesa/`](gpu/patches/mesa)
+- **XeGfxIntelFB patches (`0001`–`0002`):** [`gpu/patches/xegfxintelfb/`](gpu/patches/xegfxintelfb)
+
+Then install the performance & autostart suite:
 ```sh
-chmod +x ~/Downloads/5-grafik-kur.sh
-bash ~/Downloads/5-grafik-kur.sh
+sudo bash scripts/xegfx-performans-kur.sh      # Applies 60/120Hz + HW cursor + SLPC + AGDC
+sudo bash scripts/xegfx-otomatik.sh            # Enables automatic boot-time GPU activation
 ```
-Bu script önce sistemde nelerin kurulu olduğunu kontrol eder (`Xcode CLT`, `MacPorts`, `LLVM 20`, `Rust`, `Mesa ANV`, `XeGfx`), eksik olanları sırayla kurar (`XeGfxIntelFB.kext`'i `0x7d518086` için otomatik yamalar), ardından kurulum bittiğinde yeniden başlatıp `sudo /usr/local/bin/xegfx-aktif-et.sh` ile Metal hızlandırma + şeffaflığı açmanı sağlar.
-
-Detaylı derleme ve kurulum sırası (üst kaynak: [watchthelight-labs/WTLIntelGfx](https://github.com/watchthelight-labs/WTLIntelGfx)):
-1. `xcode-select --install` (Xcode Command Line Tools)
-2. `build/build_xegfx.sh`, `build/build_xegfxaccel.sh`, `build/build_xegfxintelfb.sh`, `build/build_xegfxagdc.sh`, `build/build_plugin.sh`, `build/build_xlate.sh`
-3. `userland/scripts/build_libdrm.sh`, `build_host_clc.sh`, `build_mesa.sh`
-4. `sudo tools/install.sh` (geri almak için: `sudo XEGFX_MODE=uninstall tools/install.sh`)
-
-
-### Güncel durum (2026-12-02)
-`5-grafik-kur.sh` ile derlenen yığın, bu depodaki yamalarla (`gpu/patches`) şu hale getirildi: GPU açılışta otomatik devreye
-giriyor, WindowServer GPU'da birleştiriyor, zero-copy flip çalışıyor (~25–35 kare/sn, 0 hata). Sorunların kronolojisi, 120 Hz
-çalışması ve bilinen sınırlar: [`DOCS/GPU-HIZLANDIRMA.md`](DOCS/GPU-HIZLANDIRMA.md).
 
 ---
 
-## Lisanslar
-Bu depodaki scriptler kişisel kullanım içindir. `gpu/binaries` altındaki ikililer üçüncü parti projelerden derlenmiştir:
-WTLIntelGfx (BSD-2), Mesa (MIT), NVIDIA open-gpu-kernel-modules (MIT/GPL); zero-copy flip kodu
-[Mountainatic/ArrowWhatever](https://github.com/Mountainatic/ArrowWhatever)'dan türetildiği için **PolyForm Noncommercial 1.0.0**
-kapsamındadır: ticari kullanım yok. Ayrıntı: [`gpu/licenses/`](gpu/licenses). `EFI/OC/Kexts` içindeki kextler kendi projelerinin lisanslarına tabidir.
+## USB-less SSD Boot (Dual / Triple-Boot & Lenovo UEFI Fix)
 
+`scripts/1-ssd-efi-kur.sh` installs OpenCore alongside `EFI/Microsoft` (and Linux/Fedora if present) without touching Windows Boot Manager.
 
----
+1. Run `bash scripts/1-ssd-efi-kur.sh` while booted from your OpenCore USB (add `--quiet-boot` to remove `-v`).
+2. Unplug the USB and reboot. In the OpenCore picker, highlight **Macintosh HD** and press **`Ctrl + Enter`** to set it as default.
+3. **Windows + BitLocker note:** Boot Windows via **`F12` → Windows Boot Manager** instead of OpenCore to avoid triggering a BitLocker recovery prompt.
 
-## 120 Hz / 60 Hz Akıcılık & Atlama Çözümü (Yeni)
+### If Lenovo UEFI Keeps Skipping OpenCore (Only Boots via USB)
+Some Lenovo firmware builds ignore `EFI/Boot/BOOTx64.efi` on the internal NVMe until an explicit UEFI NVRAM entry points to `\EFI\OC\OpenCore.efi`. Register it once from **Linux** or **Windows**:
 
-`PIPE_FRMCOUNT_A = 120.3 Hz` olduğu halde 60/120 Hz hissedilmemesi veya touchpad atlaması sorunlarının 4 kök nedeni (`-xe120hz` ↔ VRR beat/judder, `-vi2c-force-polling` HID sınırı, Liquid Glass blur yükü ve upstream `ArrowWhatever 0035–0037` `xgPipeColour` yamaları) ve ölçüm/düzeltme aracı eklendi:
-
-- Kılavuz: [`DOCS/120HZ-60HZ-COZUM.md`](DOCS/120HZ-60HZ-COZUM.md)
-- Ölçüm & Hızlı Düzeltme Betiği:
+- **From Linux (e.g., Fedora live/installed):**
   ```sh
-  sudo bash scripts/xegfx-120hz-akicilik-fix.sh olcum      # HID (touchpad/fare) Hz + XeGfx/Panel durumu
-  sudo bash scripts/xegfx-120hz-akicilik-fix.sh uygula     # Liquid Glass blur kapatma + XeGfx akicilik sysctl
-  sudo bash scripts/xegfx-120hz-akicilik-fix.sh 60hz-kilit # Judder'siz sabit 60 Hz kilidi
+  sudo efibootmgr -c -d /dev/nvme0n1 -p 1 -L "OpenCore" -l '\EFI\OC\OpenCore.efi'
   ```
+- **From Windows (Admin Command Prompt):**
+  ```cmd
+  bcdedit /copy {bootmgr} /d "OpenCore"
+  :: Use the returned {GUID} below:
+  bcdedit /set {GUID} path \EFI\OC\OpenCore.efi
+  bcdedit /set {fwbootmgr} displayorder {GUID} /addfirst
+  ```
+
+---
+
+## Post-Install Tips, Diagnostics & Rollback
+
+### Recommended Tweaks
+- **OLED Brightness Control:** Install [MonitorControl](https://github.com/MonitorControl/MonitorControl) (uses macOS gamma LUT transfer tables for smooth hardware-like dimming on the OLED panel).
+- **Safari 120 FPS:** Enable *Safari → Settings → Advanced → Show features for web developers*, then uncheck **Prefer Page Rendering Updates near 60fps** under *Feature Flags*.
+- **UI Smoothness:** *System Settings → Accessibility → Display → Reduce Transparency* reduces Liquid Glass blur overhead on the compositor.
+- **No-Reboot Icon Cache Fix:** If macOS system icons ever look blank or garbled after an update, run:
+  ```sh
+  sudo bash scripts/ikon-duzelt-rebootsuz.sh
+  ```
+
+### Verification & Live Diagnostics
+```sh
+bash scripts/2-donanim-kontrol.sh                                  # Hardware, kexts & boot-args overview
+sudo bash scripts/xegfx-tam-teshis.sh                              # Full GPU / 120Hz / AGDC / SLPC / GGTT report
+sudo bash scripts/xegfx-120hz-akicilik-fix.sh olcum                # Live HID (touchpad/mouse) Hz + flip stats
+sysctl debug.xegfx_gt_act debug.nvaccel_iop_zcflip debug.nvaccel_iop_xe_stats
+```
+
+### Instant Rollback Commands
+| Action | Command |
+| :--- | :--- |
+| Revert offline GPU install | `sudo bash gpu/kur-offline.sh geri` (then reboot) |
+| Disable GPU auto-start on boot | `sudo bash scripts/xegfx-otomatik.sh kaldir` |
+| Lock to steady 60 Hz (disable `-xe120hz`) | `sudo bash scripts/xegfx-120hz-akicilik-fix.sh 60hz-kilit` |
+| Completely uninstall XeGfx stack | `sudo /usr/local/bin/xegfx-kaldir.sh` |
+
+---
+
+## Repository Structure
+
+| Path | Description |
+| :--- | :--- |
+| [`EFI/`](EFI) | Working OpenCore EFI (`EFI/OC` + `EFI/Boot/BOOTx64.efi`, SMBIOS redacted) |
+| [`gpu/kur-offline.sh`](gpu/kur-offline.sh) | One-command offline installer & rollback script for prebuilt GPU drivers |
+| [`gpu/binaries/`](gpu/binaries) | Prebuilt `XeGfx*.kext` (`SLPC 2350 MHz` + Zero-Copy + `IntelFB 0.10.1`) & `GPUBundles.tar.xz` (`NVMTLDriver 0018` + `Mesa ANV 0034`) |
+| [`gpu/patches/`](gpu/patches) | Complete reproducible patch sets: `wtlintelgfx/` (`0001`–`0018`), `mesa/` (`0033`–`0034`), `xegfxintelfb/` (`0001`–`0002`) |
+| [`gpu/licenses/`](gpu/licenses) | Third-party license texts & `WTLIntelGfx-NOTICE` |
+| [`scripts/`](scripts) | EFI, touchpad, online compiler, performance tuning, icon repair & diagnostic scripts |
+| [`system/`](system) | `/usr/local/bin` helpers & `org.local.xegfx-autostart.plist` LaunchDaemon |
+| [`DOCS/`](DOCS) | In-depth guides, audit reports, live status log & troubleshooting notes |
+
+---
+
+## Credits & Acknowledgments
+
+This project stands on the shoulders of an extraordinary open-source Hackintosh, BSD, Linux, and graphics engineering community. Huge thanks to every author and maintainer below:
+
+### GPU Acceleration, Display & Shader Translation
+- **[watchthelight-labs/WTLIntelGfx](https://github.com/watchthelight-labs/WTLIntelGfx)** — Core `XeGfx`, `XeGfxAccel`, `XeGfxAGDC`, `XeGfxIntelFB`, and Metal translation stack for Intel Xe/Arc on macOS.
+- **[watchthelight-labs/WTLNvidiaGfx](https://github.com/watchthelight-labs/WTLNvidiaGfx)** & **[nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver)** — Upstream `NVMTLDriver` / `IOAccelerator` / AGDC framework & Darwin userland patches.
+- **[Mountainatic/ArrowWhatever](https://github.com/Mountainatic/ArrowWhatever)** — Arrow Lake / Meteor Lake zero-copy flip, SLPC GT clock control, Mesa ANV residency/pointer-push (`0033`), and colour-pipeline research.
+- **[b00t0x/WhateverXe](https://github.com/b00t0x/WhateverXe)** & **[VedCloud/Meteor-Lake-Xe-LPG-Metal-Graphics](https://github.com/VedCloud/Meteor-Lake-Xe-LPG-Metal-Graphics)** — Early Meteor Lake / Arrow Lake Xe-LPG macOS graphics research.
+- **[steelbrain/metal2vulkan](https://github.com/steelbrain/metal2vulkan)** — AIR-to-SPIR-V shader translator base (`libnvmtl_translate`).
+- **[Mesa (ANV Vulkan)](https://gitlab.freedesktop.org/mesa/mesa)**, **[libdrm](https://gitlab.freedesktop.org/mesa/drm)** & **[KhronosGroup/SPIRV-LLVM-Translator](https://github.com/KhronosGroup/SPIRV-LLVM-Translator)** — Intel Vulkan driver and SPIR-V compiler toolchain.
+- **[FreeBSD drm-kmod](https://github.com/freebsd/drm-kmod)**, **[FreeBSD src (LinuxKPI)](https://github.com/freebsd/freebsd-src)**, **[linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git)** (`mtl_guc_70.bin`), and **[NVIDIA/open-gpu-kernel-modules](https://github.com/NVIDIA/open-gpu-kernel-modules)** — Kernel DRM/i915/GuC firmware and acceleration headers.
+- **[Goldfish64/UEFIGraphicsFB](https://github.com/Goldfish64/UEFIGraphicsFB)** — Early-boot VESA/GOP framebuffer fallback.
+
+### Bootloader, Core Kexts & CPU
+- **[Acidanthera](https://github.com/acidanthera)** — [OpenCorePkg](https://github.com/acidanthera/OpenCorePkg), [Lilu](https://github.com/acidanthera/Lilu), [VirtualSMC](https://github.com/acidanthera/VirtualSMC) (`SMCBatteryManager`, `SMCProcessor`, `SMCLightSensor`, `SMCSuperIO`), [NVMeFix](https://github.com/acidanthera/NVMeFix), [RestrictEvents](https://github.com/acidanthera/RestrictEvents), [BrightnessKeys](https://github.com/acidanthera/BrightnessKeys), [BrcmPatchRAM](https://github.com/acidanthera/BrcmPatchRAM) (`BlueToolFixup`), [VoodooPS2](https://github.com/acidanthera/VoodooPS2), [AppleALC](https://github.com/acidanthera/AppleALC), [WhateverGreen](https://github.com/acidanthera/WhateverGreen), [DebugEnhancer](https://github.com/acidanthera/DebugEnhancer).
+- **[b00t0x/CpuTopologyRebuild](https://github.com/b00t0x/CpuTopologyRebuild)** — Hybrid P-core / E-core topology scheduling for modern Intel CPUs.
+
+### Networking, Input, USB & Utilities
+- **[OpenIntelWireless/itlwm](https://github.com/OpenIntelWireless/itlwm)** & **Ersiter / Eric-AirportItlwm** — Native macOS 26 Tahoe Wi-Fi 7 (`BE200`) support (`FIX31`).
+- **[OpenIntelWireless/IntelBluetoothFirmware](https://github.com/OpenIntelWireless/IntelBluetoothFirmware)** — `IntelBluetoothFirmware` & `IntelBTPatcher`.
+- **[VoodooI2C/VoodooI2C](https://github.com/VoodooI2C/VoodooI2C)** (`VoodooI2C`, `VoodooI2CHID`, `VoodooGPIO`, `VoodooInput`) & **ArrowLake I2C (`ArrowLakeHI2C`)** — Native `INTC105E` hardware GPIO I2C touchpad support.
+- **[USBToolBox/kext](https://github.com/USBToolBox/kext)** — `USBToolBox` & `UTBDefault` USB mapping.
+- **[zhen-zen/YogaSMC](https://github.com/zhen-zen/YogaSMC)** — Lenovo IdeaPad/Yoga EC integration.
+- **[laobamac/SimpleHDA](https://github.com/laobamac/SimpleHDA)** — Audio fallback research.
+- **[MonitorControl/MonitorControl](https://github.com/MonitorControl/MonitorControl)** — Smooth OLED gamma brightness control.
+- **[RehabMan / CorpNewt](https://github.com/corpnewt)** — ACPI / SMBIOS / Hackintosh community tooling (`NullEthernet`, `AppleMCEReporterDisabler`, `GenSMBIOS`).
+
+---
+
+## Licenses
+
+- Original scripts and documentation in this repository are provided for personal/community use.
+- Prebuilt binaries under [`gpu/binaries/`](gpu/binaries) retain their respective upstream licenses (full notices in [`gpu/licenses/`](gpu/licenses)):
+  - **WTLIntelGfx** (`shim/`, `XeGfxIntelFB`, build tools): **BSD 2-Clause**
+  - **Mesa ANV**, **libdrm**, **i915/DRM**, **NVIDIA open-gpu-kernel-modules headers**: **MIT**
+  - **FreeBSD LinuxKPI / kernel headers**: **BSD**
+  - **Shader Translator (`libnvmtl_translate`)**: **LGPL-3.0**
+  - **NVMTLDriver plugin, XeGfxAccel, XeGfxAGDC & Zero-Copy Flip** (derived from `nullmoth/nvidia-macos-driver` & `Mountainatic/ArrowWhatever`): **PolyForm Noncommercial 1.0.0** — *strictly non-commercial use; preserve notices*.
+- Kexts in [`EFI/OC/Kexts/`](EFI/OC/Kexts) remain under their respective upstream open-source licenses.

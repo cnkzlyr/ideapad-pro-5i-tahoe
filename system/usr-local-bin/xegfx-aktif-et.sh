@@ -56,11 +56,7 @@ fi
 AL=/Library/GPUBundles/nvmtl-allow.txt
 cat > "$AL" <<'ALLOW'
 !WindowServer
-!Terminal
-!Finder
-!Dock
-!System Settings
-!Safari
+!iconservicesagent
 ALLOW
 chmod 644 "$AL"
 

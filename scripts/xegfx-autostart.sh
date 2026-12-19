@@ -43,7 +43,7 @@ sysctl -w debug.nvaccelfb=1 >/dev/null || { echo "nvaccelfb yazilamadi"; rm -f "
 sleep 1; sysctl -w debug.nvaccelfb=3 >/dev/null; sysctl -w debug.nvaccel_iop=1 >/dev/null || true
 [ "$(sysctl -n debug.nvaccel_heads_piped 2>/dev/null || echo 0)" != 0 ] || { echo "pipe yok"; rm -f "$D/autostart.inprogress"; exit 1; }
 sysctl -w debug.nvaccel_iop_zcflip=1 debug.nvaccel_iop_zc_nowait=1 debug.nvaccel_iop_zc_cache=1 >/dev/null 2>&1 || true
-sysctl -w debug.nvaccel_iop_xe_async=1 debug.nvaccel_iop_xe_async_latch=1 debug.nvaccel_iop_xe_boost_us=3000 >/dev/null 2>&1 || true
+sysctl -w debug.nvaccel_iop_xe_async=1 debug.nvaccel_iop_xe_async_latch=1 debug.nvaccel_iop_xe_boost_us=1000 debug.nvaccel_iop_xe_boost_hold_ms=1500 >/dev/null 2>&1 || true
 # akici mod (WindowServer GPU'yu beklemez, flip ayri is parcaciginda): yalniz onaylandiysa
 if [ -f "$D/akici" ]; then sysctl -w debug.nvaccel_surface_gpu_on=1 >/dev/null 2>&1 && echo "akici mod"
 else sysctl -w debug.nvaccel_surface_gpu_on=0 >/dev/null 2>&1 || true; fi

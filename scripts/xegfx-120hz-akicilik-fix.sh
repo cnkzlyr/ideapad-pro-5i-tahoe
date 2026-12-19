@@ -67,6 +67,7 @@ cf.CFMachPortCreateRunLoopSource.restype = ctypes.c_void_p
 cf.CFRunLoopGetCurrent.restype = ctypes.c_void_p
 cf.CFRunLoopAddSource.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
 cf.CFRunLoopRunInMode.argtypes = [ctypes.c_void_p, ctypes.c_double, ctypes.c_bool]
+kCFRunLoopDefaultMode = ctypes.c_void_p.in_dll(cf, 'kCFRunLoopDefaultMode')
 kCFRunLoopCommonModes = ctypes.c_void_p.in_dll(cf, 'kCFRunLoopCommonModes')
 
 tap = cg.CGEventTapCreate(0, 0, 1, mask, on_ev, None)
@@ -77,7 +78,7 @@ else:
     rl = cf.CFRunLoopGetCurrent()
     cf.CFRunLoopAddSource(rl, src, kCFRunLoopCommonModes)
     print("Olcum basladi (5 sn boyunca touchpad/fareyi hareket ettirin)...")
-    cf.CFRunLoopRunInMode(kCFRunLoopCommonModes, 5.0, False)
+    cf.CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, False)
     if len(times) < 5:
         print(f"Yeterli hareket algilanmadi ({len(times)} olay).")
     else:

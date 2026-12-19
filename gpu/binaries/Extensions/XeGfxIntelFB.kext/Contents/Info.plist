@@ -13,24 +13,11 @@
 	<key>CFBundlePackageType</key>
 	<string>KEXT</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.9.7</string>
+	<string>0.10.1</string>
 	<key>CFBundleVersion</key>
-	<string>0.9.7</string>
+	<string>0.10.1</string>
 	<key>IOKitPersonalities</key>
 	<dict>
-		<key>XeGfxBacklight</key>
-		<dict>
-			<key>CFBundleIdentifier</key>
-			<string>org.watchthelight.XeGfxIntelFB</string>
-			<key>IOClass</key>
-			<string>XeGfxBacklight</string>
-			<key>IONameMatch</key>
-			<string>APP0002</string>
-			<key>IOProbeScore</key>
-			<integer>1000</integer>
-			<key>IOProviderClass</key>
-			<string>IOACPIPlatformDevice</string>
-		</dict>
 		<key>XeGfxIntelFramebuffer</key>
 		<dict>
 			<key>CFBundleIdentifier</key>

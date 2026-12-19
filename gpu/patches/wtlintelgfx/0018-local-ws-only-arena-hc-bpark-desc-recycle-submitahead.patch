@@ -1,0 +1,89 @@
+diff --git a/plugin/NVMTLDevice_contract.m b/plugin/NVMTLDevice_contract.m
+index d82dd8e..129cb2b 100644
+--- a/plugin/NVMTLDevice_contract.m
++++ b/plugin/NVMTLDevice_contract.m
+@@ -65,7 +65,8 @@ - (id)newBufferWithBytesNoCopy:(void *)a0 length:(NSUInteger)a1 options:(NSUInte
+     }
+     memcpy(b->_b.map, a0, a1);
+     b->_hostPtr = a0; b->_hostLen = (size_t)a1;
+-    if (imp_rc == -2) {
++    const char *prog_ro = getprogname();
++    if (imp_rc == -2 && prog_ro && !strcmp(prog_ro, "WindowServer")) {
+         b->_hostRO = YES;
+         static int roSaid; if (roSaid++ < 4) nvlog("newBufferWithBytesNoCopy: COPIED read-only %lu bytes at %p ONCE (no per-submit resync, SubmitAhead enabled)",
+                                                    (unsigned long)a1, a0);
+diff --git a/plugin/NVMTLEventSync.m b/plugin/NVMTLEventSync.m
+index c203df4..38aae6f 100644
+--- a/plugin/NVMTLEventSync.m
++++ b/plugin/NVMTLEventSync.m
+@@ -588,6 +588,9 @@ static void nvmtl_prepare_submission_copies(NVMTLSubmissionPart *part) {
+     part->copyInputsPrepared = YES;
+ }
+ - (BOOL)nvmtlSubmitAhead {
++    static int isWS = -1;
++    if (isWS < 0) { const char *p = getprogname(); isWS = (p && !strcmp(p, "WindowServer")) ? 1 : 0; }
++    if (!isWS) return NO;
+     // a commit still putting its kernel marks in (nvmtlSubmitWithEvents) must not reach the GPU before them
+     if (_executionDone || _partsRetiring || _cbError || !_committed || _commitMarking) return NO;   // <wtl>
+     if (_nextSubmit < _nextPart) _nextSubmit = _nextPart;
+diff --git a/plugin/nvmtl_vk.c b/plugin/nvmtl_vk.c
+index d9d027a..fd8d258 100644
+--- a/plugin/nvmtl_vk.c
++++ b/plugin/nvmtl_vk.c
+@@ -1170,10 +1170,19 @@ static nvk_buffer g_bpark[NVMTL_BUFPARK_N];
+ static unsigned g_bpark_n;
+ static uint64_t g_bpark_bytes;
+ static _Atomic uint64_t g_bpark_parked, g_bpark_reused, g_bpark_evicted, g_bpark_drained;
++static int nvmtl_is_windowserver(void)
++{
++    static int ws = -1;
++    if (ws < 0) {
++        const char *p = getprogname();
++        ws = (p && strcmp(p, "WindowServer") == 0) ? 1 : 0;
++    }
++    return ws;
++}
+ static int bpark_on(void)
+ {
+     static int on = -1;
+-    if (on < 0) { on = !getenv("NVMTL_NO_BUFREUSE");
++    if (on < 0) { on = nvmtl_is_windowserver() && !getenv("NVMTL_NO_BUFREUSE");
+         nvlog("buffer park: %s (NVMTL_NO_BUFREUSE=%s)", on ? "a dead MTLBuffer's memory is reused by the next create of its exact size and placement"
+               : "OFF - every dead buffer is freed", getenv("NVMTL_NO_BUFREUSE") ?: "unset"); }
+     return on;
+@@ -1909,7 +1918,7 @@ static int nvmtl_arena_on(void)
+     static int on = -1;
+     if (on < 0) {
+         const char *e = getenv("XEMTL_NO_ARENA");
+-        on = !(e && e[0] == '1') && access("/Library/GPUBundles/.xemtl-no-arena", F_OK) != 0;
++        on = nvmtl_is_windowserver() && !(e && e[0] == '1') && access("/Library/GPUBundles/.xemtl-no-arena", F_OK) != 0;
+         nvlog("arena: image memory %s (%llu MiB blocks, images up to %llu MiB)", on ? "SUBALLOCATED" : "one allocation per image",
+               NVMTL_ARENA_BLOCK >> 20, NVMTL_ARENA_MAX >> 20);
+     }
+@@ -3184,7 +3193,7 @@ static int nvmtl_desc_recycle_on(void)
+     static int on = -1;
+     if (on < 0) {
+         const char *e = getenv("XEMTL_NO_DESC_RECYCLE");
+-        on = !(e && e[0] && e[0] != '0') && access("/Library/GPUBundles/.xemtl-no-desc-recycle", F_OK) != 0;
++        on = nvmtl_is_windowserver() && !(e && e[0] && e[0] != '0') && access("/Library/GPUBundles/.xemtl-no-desc-recycle", F_OK) != 0;
+     }
+     return on;
+ }
+@@ -3426,7 +3435,7 @@ static VkDescriptorSet nvmtl_snapshot_set_c(nvk_cmdbuf *c, uint32_t which, const
+     for (int k = 0; k < 4; k++) m[k] = pm[k] | (live ? t->lastw[which][k] : 0);
+     if (live && t->last_hi[which] > hi) hi = t->last_hi[which];
+     VkDescriptorSet from = VK_NULL_HANDLE; uint64_t cm[4] = { 0, 0, 0, 0 };
+-    if ((live || was) && nvmtl_dirty_only_on()) {
++    if ((live || (was && nvmtl_is_windowserver())) && nvmtl_dirty_only_on()) {
+         from = t->last[which];
+         for (int k = 0; k < 4; k++) cm[k] = t->lastw[which][k];
+         for (uint32_t j = 0; j < NVMTL_NSTEX && NVMTL_STEX_BASE + j < 256; j++) {
+@@ -7014,7 +7023,7 @@ static int nvmtl_hc_on(void)
+     static int on = -1;
+     if (on < 0) {
+         const char *e = getenv("XEMTL_NO_SURFACE_CACHE");
+-        on = !(e && e[0] == '1') && access("/Library/GPUBundles/.xemtl-no-surface-cache", F_OK) != 0;
++        on = nvmtl_is_windowserver() && !(e && e[0] == '1') && access("/Library/GPUBundles/.xemtl-no-surface-cache", F_OK) != 0;
+         nvlog("vk: surface host imports %s (96-slot IOSurfaceID cache)", on ? "shared per IOSurface" : "made per texture");
+     }
+     return on;

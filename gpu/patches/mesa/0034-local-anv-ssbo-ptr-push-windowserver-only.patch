@@ -1,0 +1,25 @@
+From: local <local@localhost>
+Subject: [PATCH] anv: restrict XEMTL_SSBO_PUSH/PTR_PUSH to WindowServer by default
+
+0033 pointer/SSBO push was verified against WindowServer's 280 fragment shaders.
+Restricting default activation to WindowServer prevents shader corruption in
+macOS 26 Tahoe IconRendering / iconservicesagent while keeping full WindowServer
+performance (XEMTL_SSBO_PUSH=1/0 still overrides).
+---
+ src/intel/vulkan/anv_physical_device.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/src/intel/vulkan/anv_physical_device.c b/src/intel/vulkan/anv_physical_device.c
+--- a/src/intel/vulkan/anv_physical_device.c
++++ b/src/intel/vulkan/anv_physical_device.c
+@@ -3221,9 +3221,11 @@
+    {
+       const char *e = getenv("XEMTL_SSBO_PUSH");
++      const char *prog = getprogname();
++      const bool is_ws = prog && strcmp(prog, "WindowServer") == 0;
+       device->xemtl_ssbo_push = e ? e[0] == '1' :
+-         access("/Library/GPUBundles/.xemtl-no-ssbo-push", F_OK) != 0;
++         (is_ws && access("/Library/GPUBundles/.xemtl-no-ssbo-push", F_OK) != 0);
+    }
+ 
+    device->alloc_aux_tt_mem =

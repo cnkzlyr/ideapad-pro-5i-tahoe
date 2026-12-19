@@ -1152,7 +1152,7 @@
 			<key>TakeoffDelay</key>
 			<integer>0</integer>
 			<key>Timeout</key>
-			<integer>2</integer>
+			<integer>3</integer>
 		</dict>
 		<key>Debug</key>
 		<dict>
@@ -1333,13 +1333,14 @@
 			<key>AdviseFeatures</key>
 			<false/>
 			<key>MLB</key>
-			<string>REDACTED-MLB</string>
+			<string>REDACTED</string>
 			<key>MaxBIOSVersion</key>
 			<false/>
 			<key>ProcessorType</key>
 			<integer>3841</integer>
 			<key>ROM</key>
 			<data>
+			AAAAAAAA
 			</data>
 			<key>SpoofVendor</key>
 			<true/>
@@ -1348,9 +1349,9 @@
 			<key>SystemProductName</key>
 			<string>MacBookPro16,2</string>
 			<key>SystemSerialNumber</key>
-			<string>REDACTED-SystemSerialNumber</string>
+			<string>REDACTED</string>
 			<key>SystemUUID</key>
-			<string>REDACTED-SystemUUID</string>
+			<string>REDACTED</string>
 		</dict>
 		<key>UpdateDataHub</key>
 		<true/>
