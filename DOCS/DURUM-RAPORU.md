@@ -11,7 +11,7 @@ Bu belge, her geliştirme ve denemede **çalışan özellikleri, çalışmayanla
 | Bileşen / Özellik | Durum | Ayrıntı ve Kanıt |
 | :--- | :---: | :--- |
 | **macOS 26 Tahoe Boot (USB'siz SSD)** | ✅ Çalışıyor | Özel `DSDT.aml` + `x2APIC` `APIC.aml`, `DMAR` drop, `LauncherOption=Full` |
-| **CPU & Güç Yönetimi (Core Ultra 9 285H)** | ✅ Çalışıyor | 16 çekirdek, `X86PlatformPlugin`, `plugin-type=1`, `ProvideCurrentCpuInfo`, XCPM |
+| **CPU & Güç Yönetimi (Core Ultra 9 285H)** | ✅ Çalışıyor (Deneme #11 ile tam hız) | 16 çekirdek, XCPM + `IdeaPadEPP 1.1` (HWP birim düzeltmesi): tek çekirdek **5.39 GHz**, tüm çekirdek P 4.5 / E 4.1 GHz |
 | **RAM (32 GB) & NVMe SSD (1 TB)** | ✅ Çalışıyor | PCIe x4 16 GT/s, `NVMeFix`, `SetApfsTrimTimeout=0` |
 | **Wi-Fi 7 (Intel BE200 `8086:272B`)** | ✅ Çalışıyor | `AirportItlwm-Tahoe-BE200.kext` + `itlwm_he=1` |
 | **Bluetooth (Intel `8087:0036`)** | ✅ Çalışıyor | `IntelBluetoothFirmware` + `IntelBTPatcher` + `BlueToolFixup` |
@@ -250,3 +250,20 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
   * **OLED Parlaklık:** `CGSetDisplayTransferByTable` (256-adımlı gamma/LUT) çalışıyor; **MonitorControl 4.4.0** ile OLED ekran parlaklığı rebootsuz kontrol edilebiliyor.
   * **USB'siz Boot (Lenovo UEFI):** `EFI/OC` SSD'ye (`disk0s1`) kurulduktan sonra Lenovo BIOS'u `\EFI\BOOT\BOOTx64.efi`'yi otomatik taramadığı için Fedora'dan `efibootmgr -c -d /dev/nvme0n1 -p 1 -L "OpenCore" -l '\EFI\OC\OpenCore.efi'` veya Windows Yönetici CMD'den `bcdedit` ile UEFI NVRAM girdisi bir kez eklenmelidir.
   * **Yeni Scriptler:** [`scripts/tam-performans-kur.sh`](../scripts/tam-performans-kur.sh), [`scripts/xegfx-zcflip-kext-duzelt.sh`](../scripts/xegfx-zcflip-kext-duzelt.sh), [`scripts/xegfx-ikon-ve-slpc-fix.sh`](../scripts/xegfx-ikon-ve-slpc-fix.sh), [`scripts/ikon-duzelt-rebootsuz.sh`](../scripts/ikon-duzelt-rebootsuz.sh).
+
+### Deneme #11 — 2026-12-19 (CPU: XCPM HWP Birim Hatası — `IdeaPadEPP 1.1`)
+* **Belirti:** Tam yükte bazı çekirdekler **~0.5 GHz**'te takılı, diğerleri **~3.3–3.8 GHz** tavanında; turbo hiç yok. macOS P/E çekirdek ayırt etmediği için WindowServer yavaş çekirdeğe düştüğünde kare 7–10× uzuyor.
+* **Kök neden (MSR okumasıyla kanıtlandı):** XCPM `IA32_HWP_REQUEST`'e (0x774) `max=54`, `desired` ve `EPP=0x80` alanlarını **100 MHz birimi** varsayarak yazıyor. Arrow Lake'te `HWP_CAPABILITIES.highest`: P-çekirdek **87** (5.4 GHz ≈ 62 MHz/birim), E-çekirdek **63**, LP-E **25**. Sonuç: `max=54` → ~3.3 GHz tavan, `desired=8` → ~0.5 GHz. BIOS sınırları sağlıklı: **PL1 100 W / PL2 115 W**.
+* **Çözüm:** [`cpu/IdeaPadEPP`](../cpu/IdeaPadEPP) kext'i XCPM'in kendi `_xcpm_hwp_enabled` bayrağını 0 yapar (XCPM o zaman HWP açıkken yok sayılan `PERF_CTL`'e yazar) ve her çekirdeğe bir kez `max = kendi highest`, `desired = 0` (donanım otonom), `EPP = 0x20` yazar. Bekçi her 2 sn yalnızca bayrağı okur — periyodik rendezvous yok (XeGfx ile panik riski).
+  * Adresler **BootKernelExtensions.kc** içinden alınır (çıplak `kernel` dosyasında `__DATA` farklı kaydırıldığı için ilk denemede doğrulama başarısız oldu ve kext tasarlandığı gibi hiçbir şey yazmadı). Kext KASLR kaymasını `printf`'ten hesaplar ve `movl $1, _xcpm_hwp_enabled(%rip)` komutunun baytlarıyla bayrağı çapraz doğrular.
+  * Açılış servisi `org.local.ideapad-epp` (60 sn sonra uygular). Donma/panik koruması: `epp.pending` kalırsa sonraki açılışta otomatik `epp.disabled`.
+* **Ölçüm (pilde, aynı açılış, [`epp-test-20261219-051534.txt`](epp-test-20261219-051534.txt)):**
+
+  | | XCPM varsayılanı | IdeaPadEPP 1.1 |
+  | :--- | :---: | :---: |
+  | Tek iş parçacığı (en yüksek) | 2.84–3.29 GHz | **5.39 GHz** |
+  | 16 iş parçacığı, P-çekirdek | 0.5 / 2.2 / 5.0 GHz (dağınık) | **4.52 GHz** |
+  | 16 iş parçacığı, E-çekirdek | 2.5–3.8 GHz | **4.14 GHz** |
+  | Yükte 0.5 GHz'te takılı çekirdek | 4 | **0** |
+* **Komutlar:** `sudo bash cpu/epp-kur.sh` (kur) · `kapat` / `ac` · `adres` (macOS güncellemesinden sonra) · `geri` (tamamen kaldır). EPP: `/Library/XeGfx/epp.value` (varsayılan 32).
+* **Sıradaki:** CPU artık tam hızda; WindowServer CPU'ya bağımlı olduğu için 60/120 Hz sürükleme FPS'i (`hepsini-kur-ve-dene.sh test`) yeniden ölçülecek.

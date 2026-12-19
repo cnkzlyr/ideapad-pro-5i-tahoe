@@ -34,33 +34,27 @@ EOF
   chown root:wheel "$1"; chmod 644 "$1"
 }
 
-adres() {  # çalışan çekirdeğin dosyasından statik adresler: bayrak, printf, bayrağı 1 yapan komut
+adres() {  # çalışan açılış koleksiyonundaki (BootKernelExtensions.kc) adresler: bayrak, printf, bayrağı 1 yapan komut
+  # Not: çıplak çekirdek dosyasının adresleri KULLANILAMAZ; koleksiyonda __TEXT ve __DATA farklı kaydırılıyor.
   local K=/System/Library/Kernels/kernel
   local FU; FU=$(otool -l "$K" | awk '$1=="uuid"{print $2; exit}')
   [ "$FU" = "$(sysctl -n kern.uuid)" ] || { echo "HATA: $K çalışan çekirdekle aynı değil ($FU)"; return 1; }
-  local L; L=$(/usr/bin/python3 -I - "$K" <<'PY'
-import subprocess, re, sys
-k = sys.argv[1]
-syms = {}
-for l in subprocess.run(['nm', k], capture_output=True, text=True).stdout.splitlines():
-    p = l.split()
-    if len(p) == 3 and p[2] in ('_xcpm_hwp_enabled', '_printf', '_xcpm_hwp_enable', '_xcpm_hwp_enable_end'):
-        syms[p[2]] = int(p[0], 16)
-flag, pf, fn = syms['_xcpm_hwp_enabled'], syms['_printf'], syms['_xcpm_hwp_enable']
-out = subprocess.run(['otool', '-l', k], capture_output=True, text=True).stdout
-data = open(k, 'rb').read()
-for sn, sg, ad, sz, off in re.findall(r'sectname (\S+)\n\s+segname (\S+)\n\s+addr (0x[0-9a-f]+)\n\s+size (0x[0-9a-f]+)\n\s+offset (\d+)', out):
-    ad, sz, off = int(ad, 16), int(sz, 16), int(off)
-    if sn == '__text' and ad <= fn < ad + sz:
-        for a in range(fn, min(fn + 0x400, ad + sz - 10)):
-            b = data[off + a - ad: off + a - ad + 10]
-            if b[:2] == b'\xc7\x05' and b[6:] == b'\x01\x00\x00\x00' and a + 10 + int.from_bytes(b[2:6], 'little', signed=True) == flag:
-                print(f'0x{flag:x} 0x{pf:x} 0x{a:x}'); sys.exit(0)
+  [ -f "$U/src/kcabi/kcfile.py" ] || { echo "HATA: $U/src/kcabi/kcfile.py yok"; return 1; }
+  local L; L=$(/usr/bin/python3 -I - "$U/src/kcabi" "$KB" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from kcfile import KC
+kc = KC(sys.argv[2])
+flag, pf, fn = kc.find('_xcpm_hwp_enabled'), kc.find('_printf'), kc.find('_xcpm_hwp_enable')
+b = kc.read(fn, 0x400)
+for i in range(len(b) - 10):
+    if b[i:i+2] == b'\xc7\x05' and b[i+6:i+10] == b'\x01\x00\x00\x00' and fn + i + 10 + int.from_bytes(b[i+2:i+6], 'little', signed=True) == flag:
+        print(f'0x{flag:x} 0x{pf:x} 0x{fn+i:x}'); sys.exit(0)
 sys.exit(1)
 PY
 ) || { echo "HATA: _xcpm_hwp_enabled komutu bulunamadı"; return 1; }
   echo "$FU $L" > "$D/epp-kaddr.txt"; chmod 644 "$D/epp-kaddr.txt"
-  echo "✓ çekirdek adresleri: $L"
+  echo "✓ çekirdek adresleri (BootKC): $L"
 }
 
 kur_servis() {

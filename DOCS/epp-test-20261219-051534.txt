@@ -1,0 +1,429 @@
+=== IdeaPadEPP 1.1 tek seferlik test Sat Dec 19 05:15:34 +03 2026 ===
+--- açılış servisi günlüğü ---
+debug.ideapad_epp_kaddr: flag=0 ok=0
+sysctl: debug.ideapad_epp_kaddr=0xffffff8000e01c30 0xffffff80002962c0 0xffffff800040b241: Invalid argument
+adres doğrulanamadı, hiçbir şey yazılmadı
+=== Sat Dec 19 05:14:02 +03 2026 ===
+debug.ideapad_epp_kaddr: flag=0 ok=0 -> flag=0xffffff801f951c30 ok=1
+debug.ideapad_epp_epp: 32 -> 32
+debug.ideapad_epp_hwp: 0 -> 1
+IdeaPadEPP 1.1  epp_hedef=0x20 min=-1 uygulandi=16 hwp_modu=1 xcpm_bayrak=0 yeniden=0
+PKG_POWER_LIMIT=0x0042839800df8320 PL1=100.00W(acik) PL2=115.00W(acik) kilit=0
+cpu0  P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=51 kisit=0x11000000
+cpu1  P pm=1 cap[hi=87 gu=47 eff=24 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=4 kisit=0x11000000
+tamam
+IdeaPadEPP 1.1  epp_hedef=0x20 min=-1 uygulandi=16 hwp_modu=1 xcpm_bayrak=0 yeniden=0
+PKG_POWER_LIMIT=0x0042839800df8320 PL1=100.00W(acik) PL2=115.00W(acik) kilit=0
+cpu0  P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=51 kisit=0x11000000
+cpu1  P pm=1 cap[hi=87 gu=47 eff=28 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=46 kisit=0x11000000
+cpu2  E pm=1 cap[hi=63 gu=38 eff=20 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=39 kisit=0x11000000
+cpu3  E pm=1 cap[hi=63 gu=38 eff=20 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=39 kisit=0x11000000
+cpu4  E pm=1 cap[hi=63 gu=38 eff=20 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=39 kisit=0x11000000
+cpu5  E pm=1 cap[hi=63 gu=38 eff=20 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=39 kisit=0x11000000
+cpu6  E pm=1 cap[hi=63 gu=38 eff=21 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=4 kisit=0x11000000
+cpu7  E pm=1 cap[hi=63 gu=38 eff=21 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=4 kisit=0x11000000
+cpu8  E pm=1 cap[hi=63 gu=38 eff=21 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=4 kisit=0x11000000
+cpu9  E pm=1 cap[hi=63 gu=38 eff=21 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=4 kisit=0x11000000
+cpu10 P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=4 kisit=0x11000000
+cpu11 P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=4 kisit=0x11000000
+cpu12 P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=4 kisit=0x11000000
+cpu13 P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=4 kisit=0x11000000
+cpu14 E pm=1 cap[hi=25 gu=10 eff=11 lo=1] req=0x20001904[min=4 max=25 des=0 epp=0x20] oran=4 kisit=0x11000000
+cpu15 E pm=1 cap[hi=25 gu=10 eff=11 lo=1] req=0x20001904[min=4 max=25 des=0 epp=0x20] oran=4 kisit=0x11000000
+
+
+######## DÜZELTMELİ (XCPM HWP kapalı, EPP 32) ########
+=== CPU Frekans Teşhisi Sat Dec 19 05:15:55 +03 2026 ===
+Intel(R) Core(TM) Ultra 9 285H
+ -InternalBattery-0 (id=7077987)	65%; discharging; 2:49 remaining present: true
+ lowpowermode         0
+machdep.xcpm.mode: 1
+machdep.xcpm.hard_plimit_max_100mhz_ratio: 54
+machdep.xcpm.soft_plimit_max_100mhz_ratio: 54
+machdep.xcpm.lpm_plimit_max_100mhz_ratio: 24
+machdep.xcpm.lpm_enabled: 0
+machdep.xcpm.power_source: 0
+machdep.xcpm.ratio_changes_total: 155890
+	CPU_Scheduler_Limit 	= 100
+	CPU_Available_CPUs 	= 16
+	CPU_Speed_Limit 	= 100
+
+--- Yük: 1 iş parçacığı (8 sn) ---
+  System Average frequency as fraction of nominal: 108.84% (4005.17 Mhz)
+  Cores Active: 99.94%
+  Avg Num of Cores Active: 2.05
+  CPU Average frequency as fraction of nominal: 92.17% (3392.02 Mhz)
+  CPU Average frequency as fraction of nominal: 130.97% (4819.72 Mhz)
+  CPU Average frequency as fraction of nominal: 120.33% (4428.19 Mhz)
+  CPU Average frequency as fraction of nominal: 98.26% (3616.06 Mhz)
+  CPU Average frequency as fraction of nominal: 103.67% (3815.23 Mhz)
+  CPU Average frequency as fraction of nominal: 66.78% (2457.53 Mhz)
+  CPU Average frequency as fraction of nominal: 33.00% (1214.45 Mhz)
+  CPU Average frequency as fraction of nominal: 41.76% (1536.66 Mhz)
+  CPU Average frequency as fraction of nominal: 14.86% (546.91 Mhz)
+  CPU Average frequency as fraction of nominal: 18.37% (676.12 Mhz)
+  CPU Average frequency as fraction of nominal: 12.77% (470.03 Mhz)
+  CPU Average frequency as fraction of nominal: 10.97% (403.82 Mhz)
+  CPU Average frequency as fraction of nominal: 10.82% (398.28 Mhz)
+  CPU Average frequency as fraction of nominal: 14.51% (533.97 Mhz)
+  CPU Average frequency as fraction of nominal: 15.18% (558.52 Mhz)
+  CPU Average frequency as fraction of nominal: 21.67% (797.33 Mhz)
+  System Average frequency as fraction of nominal: 114.22% (4203.41 Mhz)
+  Cores Active: 99.97%
+  Avg Num of Cores Active: 2.30
+  CPU Average frequency as fraction of nominal: 123.14% (4531.44 Mhz)
+  CPU Average frequency as fraction of nominal: 98.62% (3629.07 Mhz)
+  CPU Average frequency as fraction of nominal: 121.00% (4452.66 Mhz)
+  CPU Average frequency as fraction of nominal: 116.92% (4302.58 Mhz)
+  CPU Average frequency as fraction of nominal: 118.76% (4370.50 Mhz)
+  CPU Average frequency as fraction of nominal: 120.76% (4443.91 Mhz)
+  CPU Average frequency as fraction of nominal: 65.63% (2415.19 Mhz)
+  CPU Average frequency as fraction of nominal: 78.93% (2904.46 Mhz)
+  CPU Average frequency as fraction of nominal: 27.38% (1007.66 Mhz)
+  CPU Average frequency as fraction of nominal: 23.48% (864.22 Mhz)
+  CPU Average frequency as fraction of nominal: 59.30% (2182.35 Mhz)
+  CPU Average frequency as fraction of nominal: 24.37% (896.74 Mhz)
+  CPU Average frequency as fraction of nominal: 11.05% (406.81 Mhz)
+  CPU Average frequency as fraction of nominal: 12.18% (448.34 Mhz)
+  CPU Average frequency as fraction of nominal: 36.04% (1326.31 Mhz)
+  CPU Average frequency as fraction of nominal: 56.85% (2092.15 Mhz)
+  System Average frequency as fraction of nominal: 94.55% (3479.37 Mhz)
+  Cores Active: 100.00%
+  Avg Num of Cores Active: 2.47
+  CPU Average frequency as fraction of nominal: 131.77% (4849.12 Mhz)
+  CPU Average frequency as fraction of nominal: 121.08% (4455.64 Mhz)
+  CPU Average frequency as fraction of nominal: 66.47% (2446.07 Mhz)
+  CPU Average frequency as fraction of nominal: 28.45% (1046.83 Mhz)
+  CPU Average frequency as fraction of nominal: 29.56% (1087.73 Mhz)
+  CPU Average frequency as fraction of nominal: 22.78% (838.31 Mhz)
+  CPU Average frequency as fraction of nominal: 21.87% (804.89 Mhz)
+  CPU Average frequency as fraction of nominal: 19.16% (704.97 Mhz)
+  CPU Average frequency as fraction of nominal: 20.28% (746.32 Mhz)
+  CPU Average frequency as fraction of nominal: 32.16% (1183.67 Mhz)
+  CPU Average frequency as fraction of nominal: 18.76% (690.51 Mhz)
+  CPU Average frequency as fraction of nominal: 10.81% (397.78 Mhz)
+  CPU Average frequency as fraction of nominal: 11.40% (419.66 Mhz)
+  CPU Average frequency as fraction of nominal: 52.08% (1916.47 Mhz)
+  CPU Average frequency as fraction of nominal: 42.75% (1573.33 Mhz)
+  CPU Average frequency as fraction of nominal: 31.17% (1146.98 Mhz)
+  System Average frequency as fraction of nominal: 119.51% (4397.78 Mhz)
+  Cores Active: 100.00%
+  Avg Num of Cores Active: 2.69
+   1 iş parçacığı, en yüksek ölçülen GHz: 5.39
+
+--- Yük: 16 iş parçacığı (8 sn) ---
+  System Average frequency as fraction of nominal: 109.06% (4013.49 Mhz)
+  Cores Active: 100.02%
+  Avg Num of Cores Active: 16.00
+  CPU Average frequency as fraction of nominal: 121.69% (4478.33 Mhz)
+  CPU Average frequency as fraction of nominal: 121.78% (4481.40 Mhz)
+  CPU Average frequency as fraction of nominal: 111.61% (4107.34 Mhz)
+  CPU Average frequency as fraction of nominal: 111.61% (4107.34 Mhz)
+  CPU Average frequency as fraction of nominal: 111.61% (4107.34 Mhz)
+  CPU Average frequency as fraction of nominal: 111.61% (4107.34 Mhz)
+  CPU Average frequency as fraction of nominal: 111.61% (4107.27 Mhz)
+  CPU Average frequency as fraction of nominal: 111.61% (4107.27 Mhz)
+  CPU Average frequency as fraction of nominal: 111.61% (4107.27 Mhz)
+  CPU Average frequency as fraction of nominal: 111.61% (4107.27 Mhz)
+  CPU Average frequency as fraction of nominal: 121.71% (4479.05 Mhz)
+  CPU Average frequency as fraction of nominal: 121.78% (4481.47 Mhz)
+  CPU Average frequency as fraction of nominal: 121.73% (4479.59 Mhz)
+  CPU Average frequency as fraction of nominal: 121.74% (4480.01 Mhz)
+  CPU Average frequency as fraction of nominal: 60.84% (2238.74 Mhz)
+  CPU Average frequency as fraction of nominal: 60.84% (2238.74 Mhz)
+  System Average frequency as fraction of nominal: 110.41% (4063.26 Mhz)
+  Cores Active: 100.00%
+  Avg Num of Cores Active: 16.00
+  CPU Average frequency as fraction of nominal: 123.32% (4538.01 Mhz)
+  CPU Average frequency as fraction of nominal: 123.39% (4540.67 Mhz)
+  CPU Average frequency as fraction of nominal: 113.02% (4159.05 Mhz)
+  CPU Average frequency as fraction of nominal: 113.02% (4159.05 Mhz)
+  CPU Average frequency as fraction of nominal: 113.02% (4159.05 Mhz)
+  CPU Average frequency as fraction of nominal: 113.02% (4159.05 Mhz)
+  CPU Average frequency as fraction of nominal: 113.02% (4158.99 Mhz)
+  CPU Average frequency as fraction of nominal: 113.02% (4158.99 Mhz)
+  CPU Average frequency as fraction of nominal: 113.02% (4158.99 Mhz)
+  CPU Average frequency as fraction of nominal: 113.02% (4158.99 Mhz)
+  CPU Average frequency as fraction of nominal: 123.36% (4539.48 Mhz)
+  CPU Average frequency as fraction of nominal: 123.32% (4538.02 Mhz)
+  CPU Average frequency as fraction of nominal: 123.29% (4537.16 Mhz)
+  CPU Average frequency as fraction of nominal: 123.22% (4534.66 Mhz)
+  CPU Average frequency as fraction of nominal: 61.30% (2255.99 Mhz)
+  CPU Average frequency as fraction of nominal: 61.30% (2255.99 Mhz)
+  System Average frequency as fraction of nominal: 110.00% (4048.12 Mhz)
+  Cores Active: 100.00%
+  Avg Num of Cores Active: 16.00
+  CPU Average frequency as fraction of nominal: 123.03% (4527.59 Mhz)
+  CPU Average frequency as fraction of nominal: 122.73% (4516.49 Mhz)
+  CPU Average frequency as fraction of nominal: 112.52% (4140.85 Mhz)
+  CPU Average frequency as fraction of nominal: 112.52% (4140.85 Mhz)
+  CPU Average frequency as fraction of nominal: 112.52% (4140.85 Mhz)
+  CPU Average frequency as fraction of nominal: 112.52% (4140.85 Mhz)
+  CPU Average frequency as fraction of nominal: 112.52% (4140.79 Mhz)
+  CPU Average frequency as fraction of nominal: 112.52% (4140.79 Mhz)
+  CPU Average frequency as fraction of nominal: 112.52% (4140.79 Mhz)
+  CPU Average frequency as fraction of nominal: 112.52% (4140.79 Mhz)
+  CPU Average frequency as fraction of nominal: 122.84% (4520.41 Mhz)
+  CPU Average frequency as fraction of nominal: 122.82% (4519.61 Mhz)
+  CPU Average frequency as fraction of nominal: 122.77% (4518.12 Mhz)
+  CPU Average frequency as fraction of nominal: 122.73% (4516.65 Mhz)
+  CPU Average frequency as fraction of nominal: 61.47% (2262.24 Mhz)
+  CPU Average frequency as fraction of nominal: 61.47% (2262.24 Mhz)
+  System Average frequency as fraction of nominal: 111.03% (4085.90 Mhz)
+  Cores Active: 100.01%
+  Avg Num of Cores Active: 16.00
+  16 iş parçacığı, en yüksek ölçülen GHz: 4.26 4.19 4.17 4.41 4.49 4.76 3.89 4.68 4.17 3.97 4.55 4.67 4.33 4.34 4.31 3.82
+
+--- Boştayken (3 sn) ---
+  System Average frequency as fraction of nominal: 105.43% (3879.86 Mhz)
+  CPU Average frequency as fraction of nominal: 134.43% (4947.11 Mhz)
+  CPU Average frequency as fraction of nominal: 96.81% (3562.59 Mhz)
+  CPU Average frequency as fraction of nominal: 96.02% (3533.64 Mhz)
+  CPU Average frequency as fraction of nominal: 89.25% (3284.50 Mhz)
+  CPU Average frequency as fraction of nominal: 91.82% (3378.99 Mhz)
+  CPU Average frequency as fraction of nominal: 64.76% (2383.02 Mhz)
+  CPU Average frequency as fraction of nominal: 74.63% (2746.38 Mhz)
+  CPU Average frequency as fraction of nominal: 43.74% (1609.77 Mhz)
+  CPU Average frequency as fraction of nominal: 34.93% (1285.52 Mhz)
+  CPU Average frequency as fraction of nominal: 24.75% (910.68 Mhz)
+  CPU Average frequency as fraction of nominal: 12.84% (472.35 Mhz)
+  CPU Average frequency as fraction of nominal: 19.56% (719.93 Mhz)
+  CPU Average frequency as fraction of nominal: 105.94% (3898.70 Mhz)
+  CPU Average frequency as fraction of nominal: 15.71% (578.17 Mhz)
+  CPU Average frequency as fraction of nominal: 63.58% (2339.65 Mhz)
+  CPU Average frequency as fraction of nominal: 63.50% (2336.74 Mhz)
+  System Average frequency as fraction of nominal: 94.66% (3483.35 Mhz)
+  CPU Average frequency as fraction of nominal: 105.48% (3881.64 Mhz)
+  CPU Average frequency as fraction of nominal: 74.48% (2741.01 Mhz)
+  CPU Average frequency as fraction of nominal: 88.83% (3268.91 Mhz)
+  CPU Average frequency as fraction of nominal: 83.16% (3060.33 Mhz)
+  CPU Average frequency as fraction of nominal: 67.82% (2495.80 Mhz)
+  CPU Average frequency as fraction of nominal: 85.90% (3160.94 Mhz)
+  CPU Average frequency as fraction of nominal: 31.19% (1147.90 Mhz)
+  CPU Average frequency as fraction of nominal: 27.55% (1013.67 Mhz)
+  CPU Average frequency as fraction of nominal: 13.23% (486.82 Mhz)
+  CPU Average frequency as fraction of nominal: 13.53% (497.85 Mhz)
+  CPU Average frequency as fraction of nominal: 13.50% (496.63 Mhz)
+  CPU Average frequency as fraction of nominal: 18.58% (683.90 Mhz)
+  CPU Average frequency as fraction of nominal: 18.19% (669.46 Mhz)
+  CPU Average frequency as fraction of nominal: 36.55% (1345.02 Mhz)
+  CPU Average frequency as fraction of nominal: 33.94% (1249.17 Mhz)
+  CPU Average frequency as fraction of nominal: 19.89% (731.91 Mhz)
+
+IdeaPadEPP 1.1  epp_hedef=0x20 min=-1 uygulandi=16 hwp_modu=1 xcpm_bayrak=0 yeniden=0
+PKG_POWER_LIMIT=0x0042839800df8320 PL1=100.00W(acik) PL2=115.00W(acik) kilit=0
+cpu0  P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=51 kisit=0x10000000
+cpu1  P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=4 kisit=0x10000000
+cpu2  E pm=1 cap[hi=63 gu=38 eff=20 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=45 kisit=0x10000000
+cpu3  E pm=1 cap[hi=63 gu=38 eff=20 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=45 kisit=0x10000000
+cpu4  E pm=1 cap[hi=63 gu=38 eff=20 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=45 kisit=0x10000000
+cpu5  E pm=1 cap[hi=63 gu=38 eff=20 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=45 kisit=0x10000000
+cpu6  E pm=1 cap[hi=63 gu=38 eff=21 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=10 kisit=0x10000000
+cpu7  E pm=1 cap[hi=63 gu=38 eff=21 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=10 kisit=0x10000000
+cpu8  E pm=1 cap[hi=63 gu=38 eff=21 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=10 kisit=0x10000000
+cpu9  E pm=1 cap[hi=63 gu=38 eff=21 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=10 kisit=0x10000000
+cpu10 P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=4 kisit=0x10000000
+cpu11 P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=4 kisit=0x10000000
+cpu12 P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=4 kisit=0x10000000
+cpu13 P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=4 kisit=0x10000000
+cpu14 E pm=1 cap[hi=25 gu=10 eff=11 lo=1] req=0x20001904[min=4 max=25 des=0 epp=0x20] oran=25 kisit=0x10000000
+cpu15 E pm=1 cap[hi=25 gu=10 eff=11 lo=1] req=0x20001904[min=4 max=25 des=0 epp=0x20] oran=25 kisit=0x10000000
+
+
+--- düzeltme geçici olarak kapatılıyor ---
+debug.ideapad_epp_hwp: 1 -> 0
+
+######## DÜZELTMESİZ (XCPM varsayılanı) ########
+=== CPU Frekans Teşhisi Sat Dec 19 05:16:20 +03 2026 ===
+Intel(R) Core(TM) Ultra 9 285H
+ -InternalBattery-0 (id=7077987)	64%; discharging; 2:39 remaining present: true
+ lowpowermode         0
+machdep.xcpm.mode: 1
+machdep.xcpm.hard_plimit_max_100mhz_ratio: 54
+machdep.xcpm.soft_plimit_max_100mhz_ratio: 54
+machdep.xcpm.lpm_plimit_max_100mhz_ratio: 24
+machdep.xcpm.lpm_enabled: 0
+machdep.xcpm.power_source: 0
+machdep.xcpm.ratio_changes_total: 161547
+	CPU_Scheduler_Limit 	= 100
+	CPU_Available_CPUs 	= 16
+	CPU_Speed_Limit 	= 100
+
+--- Yük: 1 iş parçacığı (8 sn) ---
+  System Average frequency as fraction of nominal: 28.59% (1052.21 Mhz)
+  Cores Active: 100.01%
+  Avg Num of Cores Active: 2.59
+  CPU Average frequency as fraction of nominal: 13.31% (489.76 Mhz)
+  CPU Average frequency as fraction of nominal: 13.16% (484.16 Mhz)
+  CPU Average frequency as fraction of nominal: 24.01% (883.55 Mhz)
+  CPU Average frequency as fraction of nominal: 20.77% (764.33 Mhz)
+  CPU Average frequency as fraction of nominal: 100.88% (3712.42 Mhz)
+  CPU Average frequency as fraction of nominal: 35.96% (1323.46 Mhz)
+  CPU Average frequency as fraction of nominal: 54.19% (1994.27 Mhz)
+  CPU Average frequency as fraction of nominal: 35.92% (1321.72 Mhz)
+  CPU Average frequency as fraction of nominal: 62.16% (2287.45 Mhz)
+  CPU Average frequency as fraction of nominal: 64.87% (2387.12 Mhz)
+  CPU Average frequency as fraction of nominal: 18.02% (662.98 Mhz)
+  CPU Average frequency as fraction of nominal: 10.81% (397.77 Mhz)
+  CPU Average frequency as fraction of nominal: 10.84% (398.75 Mhz)
+  CPU Average frequency as fraction of nominal: 11.20% (412.26 Mhz)
+  CPU Average frequency as fraction of nominal: 64.74% (2382.26 Mhz)
+  CPU Average frequency as fraction of nominal: 41.90% (1542.02 Mhz)
+  System Average frequency as fraction of nominal: 19.56% (719.79 Mhz)
+  Cores Active: 100.00%
+  Avg Num of Cores Active: 2.67
+  CPU Average frequency as fraction of nominal: 13.26% (488.09 Mhz)
+  CPU Average frequency as fraction of nominal: 12.99% (478.11 Mhz)
+  CPU Average frequency as fraction of nominal: 21.68% (797.69 Mhz)
+  CPU Average frequency as fraction of nominal: 20.45% (752.48 Mhz)
+  CPU Average frequency as fraction of nominal: 90.34% (3324.61 Mhz)
+  CPU Average frequency as fraction of nominal: 26.49% (974.67 Mhz)
+  CPU Average frequency as fraction of nominal: 60.07% (2210.59 Mhz)
+  CPU Average frequency as fraction of nominal: 49.20% (1810.54 Mhz)
+  CPU Average frequency as fraction of nominal: 65.78% (2420.53 Mhz)
+  CPU Average frequency as fraction of nominal: 54.50% (2005.59 Mhz)
+  CPU Average frequency as fraction of nominal: 29.48% (1084.68 Mhz)
+  CPU Average frequency as fraction of nominal: 10.81% (397.94 Mhz)
+  CPU Average frequency as fraction of nominal: 12.52% (460.84 Mhz)
+  CPU Average frequency as fraction of nominal: 13.22% (486.62 Mhz)
+  CPU Average frequency as fraction of nominal: 63.03% (2319.44 Mhz)
+  CPU Average frequency as fraction of nominal: 32.97% (1213.31 Mhz)
+  System Average frequency as fraction of nominal: 34.09% (1254.43 Mhz)
+  Cores Active: 100.05%
+  Avg Num of Cores Active: 2.86
+  CPU Average frequency as fraction of nominal: 13.26% (487.96 Mhz)
+  CPU Average frequency as fraction of nominal: 13.01% (478.66 Mhz)
+  CPU Average frequency as fraction of nominal: 29.87% (1099.05 Mhz)
+  CPU Average frequency as fraction of nominal: 22.92% (843.47 Mhz)
+  CPU Average frequency as fraction of nominal: 101.87% (3748.70 Mhz)
+  CPU Average frequency as fraction of nominal: 46.40% (1707.68 Mhz)
+  CPU Average frequency as fraction of nominal: 62.16% (2287.36 Mhz)
+  CPU Average frequency as fraction of nominal: 43.54% (1602.35 Mhz)
+  CPU Average frequency as fraction of nominal: 66.15% (2434.43 Mhz)
+  CPU Average frequency as fraction of nominal: 55.35% (2036.77 Mhz)
+  CPU Average frequency as fraction of nominal: 33.97% (1250.15 Mhz)
+  CPU Average frequency as fraction of nominal: 10.95% (402.90 Mhz)
+  CPU Average frequency as fraction of nominal: 12.18% (448.11 Mhz)
+  CPU Average frequency as fraction of nominal: 13.00% (478.38 Mhz)
+  CPU Average frequency as fraction of nominal: 62.69% (2307.06 Mhz)
+  CPU Average frequency as fraction of nominal: 24.68% (908.18 Mhz)
+  System Average frequency as fraction of nominal: 27.42% (1009.14 Mhz)
+  Cores Active: 100.54%
+  Avg Num of Cores Active: 2.59
+   1 iş parçacığı, en yüksek ölçülen GHz: 2.84
+
+--- Yük: 16 iş parçacığı (8 sn) ---
+  System Average frequency as fraction of nominal: 66.71% (2454.77 Mhz)
+  Cores Active: 100.01%
+  Avg Num of Cores Active: 16.00
+  CPU Average frequency as fraction of nominal: 13.49% (496.39 Mhz)
+  CPU Average frequency as fraction of nominal: 13.47% (495.77 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.72 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.72 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.72 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.72 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 59.30% (2182.28 Mhz)
+  CPU Average frequency as fraction of nominal: 137.70% (5067.49 Mhz)
+  CPU Average frequency as fraction of nominal: 13.47% (495.56 Mhz)
+  CPU Average frequency as fraction of nominal: 13.46% (495.30 Mhz)
+  CPU Average frequency as fraction of nominal: 67.57% (2486.49 Mhz)
+  CPU Average frequency as fraction of nominal: 67.57% (2486.49 Mhz)
+  System Average frequency as fraction of nominal: 66.70% (2454.49 Mhz)
+  Cores Active: 100.01%
+  Avg Num of Cores Active: 16.00
+  CPU Average frequency as fraction of nominal: 13.48% (496.05 Mhz)
+  CPU Average frequency as fraction of nominal: 13.49% (496.31 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.72 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.72 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.72 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.72 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 59.26% (2180.83 Mhz)
+  CPU Average frequency as fraction of nominal: 137.62% (5064.23 Mhz)
+  CPU Average frequency as fraction of nominal: 13.46% (495.40 Mhz)
+  CPU Average frequency as fraction of nominal: 13.47% (495.57 Mhz)
+  CPU Average frequency as fraction of nominal: 67.57% (2486.48 Mhz)
+  CPU Average frequency as fraction of nominal: 67.57% (2486.48 Mhz)
+  System Average frequency as fraction of nominal: 66.70% (2454.62 Mhz)
+  Cores Active: 100.00%
+  Avg Num of Cores Active: 16.00
+  CPU Average frequency as fraction of nominal: 13.48% (496.01 Mhz)
+  CPU Average frequency as fraction of nominal: 13.48% (496.01 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.73 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.73 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.73 Mhz)
+  CPU Average frequency as fraction of nominal: 102.74% (3780.73 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 67.58% (2486.90 Mhz)
+  CPU Average frequency as fraction of nominal: 59.28% (2181.61 Mhz)
+  CPU Average frequency as fraction of nominal: 137.64% (5065.04 Mhz)
+  CPU Average frequency as fraction of nominal: 13.47% (495.60 Mhz)
+  CPU Average frequency as fraction of nominal: 13.48% (496.16 Mhz)
+  CPU Average frequency as fraction of nominal: 67.57% (2486.48 Mhz)
+  CPU Average frequency as fraction of nominal: 67.57% (2486.48 Mhz)
+  System Average frequency as fraction of nominal: 66.69% (2454.36 Mhz)
+  Cores Active: 100.01%
+  Avg Num of Cores Active: 16.00
+  16 iş parçacığı, en yüksek ölçülen GHz: 2.90 3.37 5.09 4.06 3.57 4.82 3.67 4.88 3.87 3.24 3.52 3.36 3.30 4.04 3.01 5.09
+
+--- Boştayken (3 sn) ---
+  System Average frequency as fraction of nominal: 31.50% (1159.12 Mhz)
+  CPU Average frequency as fraction of nominal: 33.32% (1226.24 Mhz)
+  CPU Average frequency as fraction of nominal: 20.15% (741.35 Mhz)
+  CPU Average frequency as fraction of nominal: 30.60% (1126.09 Mhz)
+  CPU Average frequency as fraction of nominal: 26.05% (958.65 Mhz)
+  CPU Average frequency as fraction of nominal: 44.70% (1644.90 Mhz)
+  CPU Average frequency as fraction of nominal: 30.19% (1111.03 Mhz)
+  CPU Average frequency as fraction of nominal: 21.21% (780.48 Mhz)
+  CPU Average frequency as fraction of nominal: 31.95% (1175.77 Mhz)
+  CPU Average frequency as fraction of nominal: 28.84% (1061.48 Mhz)
+  CPU Average frequency as fraction of nominal: 45.84% (1687.00 Mhz)
+  CPU Average frequency as fraction of nominal: 29.50% (1085.48 Mhz)
+  CPU Average frequency as fraction of nominal: 25.63% (943.32 Mhz)
+  CPU Average frequency as fraction of nominal: 17.13% (630.26 Mhz)
+  CPU Average frequency as fraction of nominal: 12.76% (469.60 Mhz)
+  CPU Average frequency as fraction of nominal: 45.16% (1662.06 Mhz)
+  CPU Average frequency as fraction of nominal: 45.87% (1688.10 Mhz)
+  System Average frequency as fraction of nominal: 28.38% (1044.41 Mhz)
+  CPU Average frequency as fraction of nominal: 28.41% (1045.56 Mhz)
+  CPU Average frequency as fraction of nominal: 19.71% (725.29 Mhz)
+  CPU Average frequency as fraction of nominal: 27.88% (1025.91 Mhz)
+  CPU Average frequency as fraction of nominal: 29.23% (1075.66 Mhz)
+  CPU Average frequency as fraction of nominal: 36.97% (1360.54 Mhz)
+  CPU Average frequency as fraction of nominal: 31.73% (1167.71 Mhz)
+  CPU Average frequency as fraction of nominal: 37.24% (1370.59 Mhz)
+  CPU Average frequency as fraction of nominal: 51.95% (1911.65 Mhz)
+  CPU Average frequency as fraction of nominal: 21.09% (776.19 Mhz)
+  CPU Average frequency as fraction of nominal: 40.23% (1480.47 Mhz)
+  CPU Average frequency as fraction of nominal: 43.37% (1595.97 Mhz)
+  CPU Average frequency as fraction of nominal: 11.40% (419.65 Mhz)
+  CPU Average frequency as fraction of nominal: 15.80% (581.58 Mhz)
+  CPU Average frequency as fraction of nominal: 11.70% (430.67 Mhz)
+  CPU Average frequency as fraction of nominal: 40.29% (1482.69 Mhz)
+  CPU Average frequency as fraction of nominal: 40.01% (1472.45 Mhz)
+
+IdeaPadEPP 1.1  epp_hedef=0x20 min=-1 uygulandi=16 hwp_modu=0 xcpm_bayrak=1 yeniden=0
+PKG_POWER_LIMIT=0x0042839800df8320 PL1=100.00W(acik) PL2=115.00W(acik) kilit=0
+cpu0  P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x80363604[min=4 max=54 des=54 epp=0x80] oran=33 kisit=0x00000000
+cpu1  P pm=1 cap[hi=87 gu=47 eff=29 lo=1] req=0x80363604[min=4 max=54 des=54 epp=0x80] oran=4 kisit=0x00000000
+cpu2  E pm=1 cap[hi=63 gu=38 eff=17 lo=1] req=0x801d3604[min=4 max=54 des=29 epp=0x80] oran=25 kisit=0x00000000
+cpu3  E pm=1 cap[hi=63 gu=38 eff=17 lo=1] req=0x80083604[min=4 max=54 des=8 epp=0x80] oran=25 kisit=0x00000000
+
+--- düzeltme yeniden açılıyor ---
+debug.ideapad_epp_hwp: 0 -> 1
+IdeaPadEPP 1.1  epp_hedef=0x20 min=-1 uygulandi=16 hwp_modu=1 xcpm_bayrak=0 yeniden=0
+PKG_POWER_LIMIT=0x0042839800df8320 PL1=100.00W(acik) PL2=115.00W(acik) kilit=0
+cpu0  P pm=1 cap[hi=87 gu=47 eff=24 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=51 kisit=0x10001000
+cpu1  P pm=1 cap[hi=87 gu=47 eff=24 lo=1] req=0x20005704[min=4 max=87 des=0 epp=0x20] oran=51 kisit=0x10001000
+cpu2  E pm=1 cap[hi=63 gu=38 eff=17 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=45 kisit=0x10001000
+cpu3  E pm=1 cap[hi=63 gu=38 eff=17 lo=1] req=0x20003f04[min=4 max=63 des=0 epp=0x20] oran=45 kisit=0x10001000
+=== BİTTİ Sat Dec 19 05:16:42 +03 2026 ===
