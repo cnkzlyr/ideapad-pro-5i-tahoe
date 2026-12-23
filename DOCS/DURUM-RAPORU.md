@@ -265,5 +265,26 @@ Kaynak kod (`WTLIntelGfx 137618a` + mevcut yerel yamalar `0001`–`0007` + `XeGf
   | 16 iş parçacığı, P-çekirdek | 0.5 / 2.2 / 5.0 GHz (dağınık) | **4.52 GHz** |
   | 16 iş parçacığı, E-çekirdek | 2.5–3.8 GHz | **4.14 GHz** |
   | Yükte 0.5 GHz'te takılı çekirdek | 4 | **0** |
-* **Komutlar:** `sudo bash cpu/epp-kur.sh` (kur) · `kapat` / `ac` · `adres` (macOS güncellemesinden sonra) · `geri` (tamamen kaldır). EPP: `/Library/XeGfx/epp.value` (varsayılan 32).
-* **Sıradaki:** CPU artık tam hızda; WindowServer CPU'ya bağımlı olduğu için 60/120 Hz sürükleme FPS'i (`hepsini-kur-ve-dene.sh test`) yeniden ölçülecek.
+* **Komutlar:** `sudo bash cpu/epp-kur.sh` (kur) · `kapat` / `ac` · `adres` (macOS güncellemesinden sonra) · `geri` (tamamen kaldır). EPP: `/Library/XeGfx/epp.value` (varsayılan 16).
+
+### Deneme #12 — 2026-12-24 (Şeffaf Terminal & Dock İkon Kök Nedeni + `rodgod-rr` Arrow Lake Testi + Liquid Glass 120 Hz Hızlandırma)
+* **Şeffaf / Boş Terminal (`Terminal.app`) Kök Nedeni (ÇÖZÜLDÜ):**
+  * macOS 26 Tahoe'da `Terminal.app` `libswiftMetal.dylib` bağlıyor ve `XeGfxAccel` aktifken metin alanını Metal üzerinden çiziyor. `/Library/GPUBundles/nvmtl-allow.txt` içinde `!Terminal` olmadığı için `NVMTLDriver` Metal vermeyi reddediyor ve Terminal'in içi tamamen şeffaf cam (boş) kalıyordu (`UEFIGraphicsFB`'de Metal aygıtı olmadığı için CPU'ya düşüp normal çiziyordu).
+  * **Çözüm:** `nvmtl-allow.txt` içine `!Terminal` ve `!System Settings` eklendi (`lsof` ile `NVMTLDriver` + `libvulkan_intel.dylib` + `libnvmtl_translate.dylib` yüklenmesi doğrulandı, `0` hata).
+* **Dock & Uygulama İkonlarında Doku Sızması Kök Nedeni (ÇÖZÜLDÜ):**
+  * 20 Dock ikonunun `NSWorkspace` üzerinden PNG'ye çizdirilerek görsel doğrulanmasında, `!iconservicesagent` `nvmtl-allow.txt` içindeyken ardışık ikonların (`Safari → Messages → Maps → Photos`, `iPhone Mirroring → System Settings`, `Notes → Claude/UYAP`) piksellerinin birbirine sızdığı kanıtlandı.
+  * Ayrıca `iconservicesagent` ve `iconservicesd` `SIGTERM` (`killall`) sinyalini yok saydığı için `killall -9` yapılmadan eski ikili ve bozuk `/private/var/folders/*/*/C/com.apple.iconservices*` önbelleği bellekte kalıyordu.
+  * **Kalıcı Çözüm:** `nvmtl-allow.txt` kesin liste olarak **`!WindowServer`, `!Terminal`, `!System Settings`** (`!iconservicesagent` KAPALI!) şeklinde sabitlendi; [`scripts/ikon-duzelt-rebootsuz.sh`](../scripts/ikon-duzelt-rebootsuz.sh) ve [`gpu/kur-offline.sh`](../gpu/kur-offline.sh) `killall -9` + tam önbellek temizliğiyle güncellendi. Sonuç: **20/20 Dock ikonu %100 bozulmasız**, `0` `TextureIOError`, boşta `%0.0 CPU` (ek olarak 315 `.app`/`.appex` ikonu ön-yüklendi).
+* **Upstream `rodgod-rr` Depoları Arrow Lake (`Core Ultra 9 285H` / `8086:7D51`) Test Raporu:**
+  * **`rodgod-rr/XeGfx-intel-drivers v0.2.1-2`:** `XeGfx.kext` Arrow Lake `7D51`'de aşama 7'ye kadar (`mtl_guc_70.bin` 70.83.0, 3 motor `rcs0/bcs0/ccs0` OK) sorunsuz açıldı ve `NVMTLDriverXe.bundle` yüklendi; ancak `XeGfxIntelFB 0.15` `CoreDisplay`'e `GFX0-0x301-A: newUserClient failed: 0 0xe00002be` döndüğü için `WindowServer` her 10 sn'de bir `CoreDisplay::Assert` (`CGXMappedDisplayStart`, `SIGABRT`) çöküş döngüsüne girdi (Apple logosu %25'te takılı). Çalışan `WTLIntelGfx` + `XeGfxIntelFB 0.10.1` yığınına geri dönüldü.
+  * **`rodgod-rr/IntelHybridCores v0.5.1`:** 6 P-çekirdek (`hw.perflevel0`) + 10 E/LP-E çekirdek (`hw.perflevel1`) tanındı ve `debug.hc_selftest` geçti; ancak 6–8 dk içinde yük/mod 4 altında iki kez birebir aynı çekirdek paniğini tetikledi: `Ticket lock ... is unexpectedly not owned by thread @lock_ticket.c:164` (`_thread_setrun + 0xc65`). SSD EFI'den kaldırıldı.
+  * **NVRAM `xeintelfb-starts` Notu:** İki panik üst üste 120 sn dolmadan yaşanınca NVRAM `xeintelfb-starts=%02` oluyor ve `XeGfxIntelFB` açılmıyor (`AGDC acilamadi`). Kurtarma: `sudo nvram -d xeintelfb-starts` + yeniden başlatma.
+* **Canlı A/B Performans Testleri ve Kalıcı Hızlandırma (Liquid Glass AÇIK — `reduceTransparency=0`, `2880×1800 @ 120.00 Hz`):**
+
+  | Test / Profil | CPU Tek Çekirdek (`100M sqrt`) | CPU 16T (`1.6B sqrt`) | `CVDisplayLink` Pencere Sürükleme FPS | `mark_us` | `flip_us` |
+  | :--- | :---: | :---: | :---: | :---: | :---: |
+  | **Eski varsayılan** (`EPP=32`, `boost_us=1000`, `hold=1500 ms`, `latch=1`) | `475.0 ms` (`0.21 Gops/s`) | `319.7 ms` (`5.00 Gops/s`) | **67.5 FPS** | `5.01 ms` | `5 µs` |
+  | **Yeni kalıcı ayar** (`EPP=16`, `boost_us=200`, `hold=5000 ms`, `latch=1`) | **`195.8 ms` (2.43× hızlı)** | **`255.6 ms` (`6.26 Gops/s`, +%25)** | **89.8 FPS (+%33)** | **`4.11 ms`** | **`4 µs`** |
+  | Denenen `latch=0` (`EPP=16`, `boost_us=200`, `hold=5000 ms`) | `195.8 ms` | `255.6 ms` | `82.1 FPS` (daha yüksek `mark_us=6.22 ms`) | `6.22 ms` | `4 µs` |
+
+  * `/Library/XeGfx/epp.value` → **`16`** (`0x10`), [`scripts/xegfx-autostart.sh`](../scripts/xegfx-autostart.sh) → `boost_us=200` / `boost_hold_ms=5000` kalıcı hale getirildi; Liquid Glass açık tutulurken pencere/Dock animasyon gecikmeleri kısaltıldı (`NSWindowResizeTime=0.001`, `expose-animation-duration=0.1`, `QLPanelAnimationDuration=0`).

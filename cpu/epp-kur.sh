@@ -6,7 +6,7 @@
 #   sudo bash cpu/epp-kur.sh adres   -> macOS güncellemesinden sonra çekirdek adreslerini yeniden hesapla
 #   sudo bash cpu/epp-kur.sh tekrar  -> tek seferlik testi bir kez daha kur
 #   sudo bash cpu/epp-kur.sh geri    -> IdeaPadEPP'den ÖNCEKİ AuxKC'yi geri yükle, her şeyi kaldır (sonra: sudo reboot)
-# EPP değeri: /Library/XeGfx/epp.value (varsayılan 32; 0 en hızlı, 255 en tasarruflu)
+# EPP değeri: /Library/XeGfx/epp.value (varsayılan 16; 0 en hızlı, 255 en tasarruflu)
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "sudo ile çalıştırın: sudo bash $0 ${1:-}"; exit 1; }
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/.." && pwd)"
@@ -62,7 +62,7 @@ kur_servis() {
   cp "$REPO/scripts/cpu-frekans-teshis.sh" "$D/cpu-frekans-teshis.sh"
   chown root:wheel "$D"/epp-boot.sh "$D"/epp-once.sh "$D"/cpu-frekans-teshis.sh
   chmod 755 "$D"/epp-boot.sh "$D"/epp-once.sh "$D"/cpu-frekans-teshis.sh
-  [ -f "$D/epp.value" ] || echo 32 > "$D/epp.value"
+  [ -f "$D/epp.value" ] || echo 16 > "$D/epp.value"
   rm -f "$D/epp.pending"
   plist "$BOOT_PL" org.local.ideapad-epp "$D/epp-boot.sh" false
   plist "$ONCE_PL" org.local.ideapad-epp-once "$D/epp-once.sh" true

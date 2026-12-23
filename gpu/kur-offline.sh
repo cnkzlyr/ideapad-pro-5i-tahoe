@@ -46,6 +46,8 @@ TMP=$(mktemp -d); tar -xJf "$HERE/binaries/GPUBundles.tar.xz" -C "$TMP"
 rm -rf "$GB.new"; ditto "$TMP/GPUBundles" "$GB.new"; rm -rf "$TMP"
 xattr -cr "$GB.new"; chown -R root:wheel "$GB.new"; chmod -R u=rwX,go=rX "$GB.new"
 codesign -s - -f "$GB.new/NVMTLDriver.bundle" >/dev/null 2>&1 || true
+printf '!WindowServer\n!Terminal\n!System Settings\n' > "$GB.new/nvmtl-allow.txt"
+chmod 644 "$GB.new/nvmtl-allow.txt"
 rm -rf "$GB"; mv "$GB.new" "$GB"
 
 echo "→ Kextler (/Library/Extensions)"

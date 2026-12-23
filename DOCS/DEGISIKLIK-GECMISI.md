@@ -60,4 +60,13 @@ Bu son hal bugün kullanılan config'tir (sonraki `oncesi-touchpad`, `oncesi-xeg
 | `XeGfxIntelFB 0.10.1`: her GOP tabanında donanım imleci + ATNA40HQ01 için Pipe A canlı `2880×1800` `NVRMTiming` + uyarlanır VBL + isteğe bağlı `-xe120hz` doğal açılış 120 Hz | `gpu/patches/xegfxintelfb/0002-xifb-0.10-bootvram-hwcursor-pipetiming-vbl-120hz.patch` |
 | Salt-okunur tam GPU/Hz/HW-cursor/AGDC/SLPC teşhis + tek komut derle/kur/test/geri-al | `scripts/xegfx-tam-teshis.sh`, `scripts/xegfx-performans-kur.sh`, `scripts/xegfx-autostart.sh` |
 
-Ayrıntılar ve kronolojik sorun/çözüm tablosu: [`GPU-HIZLANDIRMA.md`](GPU-HIZLANDIRMA.md) · Canlı durum: [`DURUM-RAPORU.md`](DURUM-RAPORU.md).
+## 5. `IdeaPadEPP 1.1`, İkon/Terminal Düzeltmesi, `rodgod-rr` Testi ve Liquid Glass 120 Hz İyileştirmeleri (2026-12-19 – 2026-12-24)
+
+| Ne | Nerede |
+|---|---|
+| `IdeaPadEPP 1.1`: Arrow Lake XCPM HWP 100 MHz birim hatası düzeltmesi (tek çekirdek 3.3 → 5.39 GHz, varsayılan `EPP=16`) | `cpu/IdeaPadEPP/`, `cpu/epp-kur.sh` |
+| Şeffaf/boş Terminal (`!Terminal` eksikliği) ve Dock ikon bozulması (`!iconservicesagent` kapatma + `killall -9` + tam önbellek temizliği) kesin çözümü | `scripts/ikon-duzelt-rebootsuz.sh`, `gpu/kur-offline.sh` |
+| Liquid Glass açıkken 120 Hz akıcılık ayarı (`boost_us=200`, `boost_hold_ms=5000`, `EPP=16`: 67.5 → 89.8 FPS, ST CPU 2.43× hızlı) | `scripts/xegfx-autostart.sh`, `cpu/epp-kur.sh` |
+| `rodgod-rr/XeGfx-intel-drivers v0.2.1-2` ve `IntelHybridCores v0.5.1` Arrow Lake (`8086:7D51` / `285H`) uyumluluk test bulguları ve NVRAM `xeintelfb-starts` kurtarma notu | [`CHANGELOG.md`](../CHANGELOG.md), [`DURUM-RAPORU.md`](DURUM-RAPORU.md) |
+
+Ayrıntılar ve kronolojik sorun/çözüm tablosu: [`GPU-HIZLANDIRMA.md`](GPU-HIZLANDIRMA.md) · Canlı durum: [`DURUM-RAPORU.md`](DURUM-RAPORU.md) · Sürüm günlüğü: [`CHANGELOG.md`](../CHANGELOG.md).

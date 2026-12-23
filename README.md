@@ -7,7 +7,7 @@
 
 Complete OpenCore EFI, post-install scripts, local patches, and **both Offline (prebuilt) and Online (from-source)** setup guides for running **macOS 26 Tahoe** with **Metal & Vulkan iGPU acceleration**, **120 Hz**, **SLPC 2350 MHz**, **Zero-Copy Flip**, **Wi-Fi 7 (BE200)**, **Bluetooth 5.4**, and **Native GPIO I2C Touchpad** on the **Lenovo IdeaPad Pro 5i (Intel Core Ultra 9 285H / Arrow Lake-H)**.
 
-> 🇹🇷 **Türkçe detaylı dokümantasyon ve teknik günlükler:** [`DOCS/OFFLINE-KURULUM.md`](DOCS/OFFLINE-KURULUM.md) · [`DOCS/GPU-HIZLANDIRMA.md`](DOCS/GPU-HIZLANDIRMA.md) · [`DOCS/120HZ-60HZ-COZUM.md`](DOCS/120HZ-60HZ-COZUM.md) · [`DOCS/DURUM-RAPORU.md`](DOCS/DURUM-RAPORU.md) · [`DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md`](DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md)
+> 🇹🇷 **Türkçe detaylı dokümantasyon ve teknik günlükler:** [`CHANGELOG.md`](CHANGELOG.md) · [`DOCS/OFFLINE-KURULUM.md`](DOCS/OFFLINE-KURULUM.md) · [`DOCS/GPU-HIZLANDIRMA.md`](DOCS/GPU-HIZLANDIRMA.md) · [`DOCS/120HZ-60HZ-COZUM.md`](DOCS/120HZ-60HZ-COZUM.md) · [`DOCS/DURUM-RAPORU.md`](DOCS/DURUM-RAPORU.md) · [`DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md`](DOCS/GUNLUK-VE-TEKNIK-NOTLAR.md)
 
 > [!IMPORTANT]
 > **SMBIOS Privacy Notice:** Personal SMBIOS fields (`MLB`, `SystemSerialNumber`, `SystemUUID`, `ROM`) in [`EFI/OC/config.plist`](EFI/OC/config.plist) are **redacted**. Generate your own `MacBookPro16,2` values with [GenSMBIOS](https://github.com/corpnewt/GenSMBIOS) before signing into Apple ID / iCloud / iMessage.
@@ -20,7 +20,7 @@ Verified on **Lenovo IdeaPad Pro 5i** running **macOS 26.7.3 (`25G342`)**:
 
 | Component | Hardware / PCI ID | Status | Details & Driver Stack |
 | :--- | :--- | :---: | :--- |
-| **CPU** | Intel Core Ultra 9 285H (16C / 16T, Arrow Lake-H) | ✅ | `SSDT-PLUG-ALT` + `APIC.aml` (x2APIC) + `ProvideCurrentCpuInfo` + `CpuTopologyRebuild` |
+| **CPU** | Intel Core Ultra 9 285H (16C / 16T, Arrow Lake-H) | ✅ | `SSDT-PLUG-ALT` + `APIC.aml` (x2APIC) + [`IdeaPadEPP 1.1`](cpu/IdeaPadEPP) (`EPP=16`, **5.39 GHz** ST / `PL1=100W`, `PL2=115W`, fixes XCPM 100 MHz HWP unit bug) |
 | **iGPU** | Intel Arc 140T (`8086:7D51`, Xe-LPG+) | ✅ | Metal + Vulkan (`WTLIntelGfx` + Mesa ANV + Patches `0001`–`0018` & `0033`–`0034`), **2880×1800 @ 120 Hz**, **SLPC 2350 MHz**, **Zero-Copy GGTT Flip** (`99.92%` cache hit, `3–8 µs` flip, `0` drops/fails), 128×128 HW cursor |
 | **Wi-Fi 7** | Intel BE200 (`8086:272B`) | ✅ | `AirportItlwm-Tahoe-BE200.kext` (Eric-AirportItlwm FIX31) + `itlwm_he=1` |
 | **Bluetooth** | Intel Bluetooth 5.4 (`8087:0036`) | ✅ | `IntelBluetoothFirmware` + `IntelBTPatcher` + `BlueToolFixup` |
@@ -38,9 +38,11 @@ Verified on **Lenovo IdeaPad Pro 5i** running **macOS 26.7.3 (`25G342`)**:
 
 ```text
 Chipset Model: Intel Arrow Lake Xe-LPG+ (0x7d51, 24576 MB Dynamic, Metal Supported)
-Display:       2880 x 1800 (UI Looks like 1440 x 900 @ 120.00Hz)
-SLPC Clocks:   debug.xegfx_gt_min=2350  debug.xegfx_gt_act=2350
-Zero-Copy:     debug.nvaccel_iop_zcflip=1  cache=4952/4 (99.92%)  flip_us=3..8  drop=0  fail=0
+Display:       2880 x 1800 (UI Looks like 1440 x 900 @ 120.00Hz, Liquid Glass ON)
+SLPC Clocks:   debug.xegfx_gt_min=2350  boost_us=200  boost_hold_ms=5000  (67.5 → 89.8 FPS drag)
+Zero-Copy:     debug.nvaccel_iop_zcflip=1  cache=99.9%+  flip_us=3..8  drop=0  fail=0
+CPU (EPP 1.1): Core Ultra 9 285H — EPP=16 (0x10), 5.39 GHz ST (2.43x vs EPP=32), PL1 100W / PL2 115W
+Metal Allow:   !WindowServer, !Terminal, !System Settings (iconservicesagent on CPU -> 20/20 clean icons)
 HID Input:     VoodooGPIOMeteorLakeP (INTC105E) ~112–117 Hz touchpad / ~169 Hz mouse
 ```
 
@@ -150,10 +152,12 @@ Some Lenovo firmware builds ignore `EFI/Boot/BOOTx64.efi` on the internal NVMe u
 - **OLED Brightness Control:** Install [MonitorControl](https://github.com/MonitorControl/MonitorControl) (uses macOS gamma LUT transfer tables for smooth hardware-like dimming on the OLED panel).
 - **Safari 120 FPS:** Enable *Safari → Settings → Advanced → Show features for web developers*, then uncheck **Prefer Page Rendering Updates near 60fps** under *Feature Flags*.
 - **UI Smoothness:** *System Settings → Accessibility → Display → Reduce Transparency* reduces Liquid Glass blur overhead on the compositor.
-- **No-Reboot Icon Cache Fix:** If macOS system icons ever look blank or garbled after an update, run:
+- **Transparent Terminal / Corrupted Icons Fix (No Reboot):** On macOS 26 Tahoe, `Terminal.app` requires `!Terminal` in `/Library/GPUBundles/nvmtl-allow.txt` (otherwise its canvas stays blank/transparent), while `!iconservicesagent` should stay **OFF** (CPU icon rendering produces 20/20 pixel-perfect icons at 0.0% idle CPU with zero texture bleeding). Run:
   ```sh
   sudo bash scripts/ikon-duzelt-rebootsuz.sh
   ```
+- **Stuck in Low-Res `UEFIGraphicsFB` After Panics (`AGDC acilamadi`):** If two panics occur before `XeGfxIntelFB`'s 120 s boot guard clears, NVRAM sets `xeintelfb-starts=%02` and disables `XeGfxIntelFB`. Clear it with `sudo nvram -d xeintelfb-starts` and reboot.
+- **Note on `rodgod-rr/XeGfx-intel-drivers v0.2.1-2` & `IntelHybridCores v0.5.1`:** Tested on this `285H / 7D51` laptop (see [`CHANGELOG.md`](CHANGELOG.md) & [`DOCS/DURUM-RAPORU.md`](DOCS/DURUM-RAPORU.md) Deneme #12): `XeGfxIntelFB 0.15` fails `CoreDisplay` `newUserClient (0xe00002be)` on Arrow Lake `7D51`, and `IntelHybridCores 0.5.1` triggers `_thread_setrun` ticket lock panics on Arrow Lake. Stick with this repo's `WTLIntelGfx` + `XeGfxIntelFB 0.10.1` + `IdeaPadEPP 1.1` stack.
 
 ### Verification & Live Diagnostics
 ```sh
